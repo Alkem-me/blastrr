@@ -790,6 +790,7 @@
         .live-market-trade-close-control { visibility: hidden; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity 120ms ease; }
         .live-market-trade-label.is-entry:hover .live-market-trade-close-control,
         .live-market-trade-label.is-entry:focus-within .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
+        .live-market-trade-label.is-close-control-active .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
         .live-market-trade-close-control rect { fill: rgba(91, 28, 36, 0.96); stroke: #f87171; stroke-width: 1; }
         .live-market-trade-close-control text { fill: #fee2e2; font: 700 9px Inter, sans-serif; }
         .live-market-trade-label.is-draft rect { stroke-dasharray: 3 2; }

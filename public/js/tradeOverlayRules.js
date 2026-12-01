@@ -3,6 +3,52 @@
     if (typeof module === 'object' && module.exports) module.exports = rules;
     else root.TradeOverlayRules = rules;
 })(globalThis, function() {
+    function normalizeTradeId(tradeId) {
+        return tradeId == null || tradeId === '' ? null : String(tradeId);
+    }
+
+    function createTradeOverlayCloseState() {
+        let pointerTradeId = null;
+        let focusedTarget = null;
+
+        return {
+            pointerEnter(tradeId) {
+                const normalizedId = normalizeTradeId(tradeId);
+                if (!normalizedId || pointerTradeId === normalizedId) return false;
+                pointerTradeId = normalizedId;
+                return true;
+            },
+            pointerLeave() {
+                const hadPointerTarget = pointerTradeId != null;
+                pointerTradeId = null;
+                return hadPointerTarget;
+            },
+            focus(tradeId, target) {
+                const normalizedId = normalizeTradeId(tradeId);
+                if (!normalizedId || !['entry', 'close'].includes(target)) return;
+                focusedTarget = { tradeId: normalizedId, target };
+            },
+            clearFocus() {
+                focusedTarget = null;
+            },
+            getFocusedTarget() {
+                return focusedTarget ? { ...focusedTarget } : null;
+            },
+            shouldShow(tradeId) {
+                const normalizedId = normalizeTradeId(tradeId);
+                return normalizedId != null &&
+                    (pointerTradeId === normalizedId || focusedTarget?.tradeId === normalizedId);
+            },
+            reconcileOpenTrades(trades) {
+                const openTradeIds = new Set((Array.isArray(trades) ? trades : [])
+                    .filter(trade => trade?.status === 'OPEN' && trade.id != null)
+                    .map(trade => String(trade.id)));
+                if (pointerTradeId && !openTradeIds.has(pointerTradeId)) pointerTradeId = null;
+                if (focusedTarget && !openTradeIds.has(focusedTarget.tradeId)) focusedTarget = null;
+            }
+        };
+    }
+
     function findOpenTradeForOverlay(trades, tradeId) {
         if (tradeId == null) return null;
         return (Array.isArray(trades) ? trades : []).find(trade =>
@@ -32,6 +78,7 @@
 
     return {
         buildTradeUpdatePayload,
+        createTradeOverlayCloseState,
         findOpenTradeForOverlay,
         formatTradeOverlayPriceLabel
     };

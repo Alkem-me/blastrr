@@ -235,6 +235,7 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.match(appHtml, /class="chart-display-layout"[\s\S]*?id="chart-drawing-toolbar"[\s\S]*?id="tradingview-widget-container"/);
   assert.match(appHtml, /id="market-watchlist-toggle"[^>]*aria-controls="market-watchlist"[^>]*aria-expanded="true"/);
   assert.match(appHtml, /id="order-inputs-toggle"[^>]*aria-controls="order-ticket-column"[^>]*aria-expanded="true"/);
+  assert.ok(appHtml.indexOf('id="order-inputs-toggle"') < appHtml.indexOf('id="market-watchlist-toggle"'));
   assert.match(appHtml, /id="order-ticket-column" class="trade-order-column"/);
   assert.match(appHtml, /id="market-watchlist" class="card market-watchlist"/);
   assert.match(appHtml, /id="market-watchlist-list"/);

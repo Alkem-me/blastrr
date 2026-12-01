@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {
   buildTradeUpdatePayload,
+  createTradeOverlayCloseState,
   findOpenTradeForOverlay,
   formatTradeOverlayPriceLabel
 } = require('../public/js/tradeOverlayRules');
@@ -67,8 +68,37 @@ test('entry overlay close action only resolves an open trade with the selected i
   assert.match(appJs, /data-close-trade-id/);
   assert.match(appJs, /closeTradeFromOverlay\(closeTarget\.dataset\.closeTradeId\)/);
   assert.match(appJs, /closeTrade\(String\(trade\.id\), currentPrice\)/);
-  assert.match(appJs, /live-market-trade-line\$\{field === 'entry' && trade\.status === 'OPEN'/);
+  assert.match(appJs, /live-market-trade-line\$\{showCloseControl \? ' is-closeable-entry'/);
   assert.match(appCss, /\.live-market-trade-line\.is-closeable-entry:hover \+ \.live-market-trade-label\.is-entry/);
+  assert.match(appJs, /liveMarketTradeSvg\.addEventListener\('pointerover'/);
+  assert.match(appJs, /host\.addEventListener\('pointerleave'/);
+  assert.match(appJs, /liveMarketTradeSvg\.addEventListener\('focusin'/);
+  assert.match(appJs, /tradeOverlayCloseState\.shouldShow\(tradeId\)/);
+  assert.match(appJs, /target\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(appCss, /\.live-market-trade-label\.is-close-control-active \.live-market-trade-close-control/);
   assert.match(appCss, /\.live-market-trade-label\.is-entry:hover \.live-market-trade-close-control/);
   assert.match(appCss, /\.live-market-trade-label\.is-entry:focus-within \.live-market-trade-close-control/);
+});
+
+test('close control hover and keyboard focus persist across overlay refreshes', () => {
+  const state = createTradeOverlayCloseState();
+  const openTrade = { id: 'open-1', status: 'OPEN' };
+
+  assert.equal(state.pointerEnter(openTrade.id), true);
+  for (let quoteUpdate = 0; quoteUpdate < 5; quoteUpdate += 1) {
+    state.reconcileOpenTrades([openTrade]);
+    assert.equal(state.shouldShow(openTrade.id), true);
+  }
+  assert.equal(state.pointerEnter(openTrade.id), false);
+  assert.equal(state.shouldShow(openTrade.id), true);
+  assert.equal(state.pointerLeave(), true);
+  assert.equal(state.shouldShow(openTrade.id), false);
+
+  state.focus(openTrade.id, 'close');
+  state.reconcileOpenTrades([openTrade]);
+  assert.deepEqual(state.getFocusedTarget(), { tradeId: openTrade.id, target: 'close' });
+  assert.equal(state.shouldShow(openTrade.id), true);
+  state.reconcileOpenTrades([{ id: openTrade.id, status: 'CLOSED' }]);
+  assert.equal(state.getFocusedTarget(), null);
+  assert.equal(state.shouldShow(openTrade.id), false);
 });
