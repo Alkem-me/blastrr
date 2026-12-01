@@ -216,6 +216,9 @@ test('trading terminal keeps market status and chart controls on one line withou
 });
 
 test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
+  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261201-trading-console"/);
+  assert.match(appHtml, /<body class="auth-locked trading-console-active">/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261201-trading-console"/);
   assert.match(appHtml, /class="console-navigation"/);
   assert.match(appHtml, /switchDashboardSection\('withdrawals'\)/);
   assert.match(appHtml, /switchDashboardSection\('payments'\)/);
