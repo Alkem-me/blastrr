@@ -576,6 +576,7 @@ let connectedWallet = null;
                 if (row) selectWatchlistMarket(row.dataset.marketSymbol);
             });
             document.getElementById('market-watchlist-toggle')?.addEventListener('click', toggleMarketWatchlist);
+            document.getElementById('order-inputs-toggle')?.addEventListener('click', toggleOrderInputs);
             ['order-sl', 'order-tp'].forEach(id => {
                 document.getElementById(id)?.addEventListener('input', () => renderChartTradeOverlays(displayedOpenTrades));
             });
@@ -863,6 +864,35 @@ let connectedWallet = null;
             label.textContent = `${action} markets`;
             toggle.setAttribute('aria-label', `${action} markets sidebar`);
             toggle.title = `${action} markets sidebar`;
+            resizeTradingChartsAfterLayoutChange();
+        }
+
+        function toggleOrderInputs() {
+            const tradeView = document.getElementById('tradeView');
+            const toggle = document.getElementById('order-inputs-toggle');
+            const label = document.getElementById('order-inputs-toggle-label');
+            if (!tradeView || !toggle || !label) return;
+
+            const expanded = tradeView.classList.contains('order-inputs-collapsed');
+            tradeView.classList.toggle('order-inputs-collapsed', !expanded);
+            toggle.setAttribute('aria-expanded', String(expanded));
+            const action = expanded ? 'Hide' : 'Show';
+            label.textContent = `${action} inputs`;
+            toggle.setAttribute('aria-label', `${action} trading inputs`);
+            toggle.title = `${action} trading inputs`;
+            resizeTradingChartsAfterLayoutChange();
+        }
+
+        function resizeTradingChartsAfterLayoutChange() {
+            window.requestAnimationFrame(() => {
+                liveMarketResizeTargets.forEach((chart, host) => {
+                    const width = host.clientWidth;
+                    const height = host.clientHeight;
+                    if (width > 0 && height > 0) chart.resize(width, height);
+                });
+                renderLiveChartDrawings();
+                renderChartTradeOverlays(displayedOpenTrades);
+            });
         }
 
         function updateMarketWatchlistQuote(market, quote) {
@@ -1348,6 +1378,7 @@ let connectedWallet = null;
         }
 
         function observeLiveMarketChart(chart, host) {
+            liveMarketResizeTargets.set(host, chart);
             if (!window.ResizeObserver) return;
             if (!liveMarketResizeObserver) {
                 liveMarketResizeObserver = new ResizeObserver(entries => {
@@ -1364,7 +1395,6 @@ let connectedWallet = null;
                     }
                 });
             }
-            liveMarketResizeTargets.set(host, chart);
             liveMarketResizeObserver.observe(host);
         }
 

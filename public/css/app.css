@@ -2718,8 +2718,17 @@
             grid-template-areas: "chart ticket";
         }
         #tradeView.market-watchlist-collapsed .market-watchlist { display: none; }
+        #tradeView.order-inputs-collapsed .trade-grid {
+            grid-template-columns: minmax(0, 1fr) minmax(300px, 420px);
+            grid-template-areas: "chart markets";
+        }
+        #tradeView.order-inputs-collapsed.market-watchlist-collapsed .trade-grid {
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-areas: "chart";
+        }
+        #tradeView.order-inputs-collapsed .trade-order-column { display: none; }
         #tradeView .trade-chart-column { grid-area: chart; min-width: 0; }
-        #tradeView .trade-grid > div:nth-child(2) { grid-area: ticket; min-width: 0; }
+        #tradeView .trade-order-column { grid-area: ticket; min-width: 0; }
         #tradeView .market-watchlist { grid-area: markets; min-width: 0; }
         #tradeView .card {
             margin-bottom: 8px;
@@ -3144,6 +3153,13 @@
                 grid-template-columns: minmax(0, 1fr);
                 grid-template-areas: "chart" "ticket";
             }
+            #tradeView.order-inputs-collapsed .trade-grid {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-areas: "chart" "markets";
+            }
+            #tradeView.order-inputs-collapsed.market-watchlist-collapsed .trade-grid {
+                grid-template-areas: "chart";
+            }
             #tradeView .order-card { max-height: none; overflow: visible; }
             #tradeView .order-actions { grid-template-columns: minmax(0, 1fr); }
             #tradeView .order-card-title { position: static; margin: -12px -12px 10px; }
@@ -3166,6 +3182,7 @@
             #tradeView .trade-grid { gap: 5px; padding: 5px; }
             #tradeView .card { padding: 10px; border-radius: 8px; }
             #tradeView .live-market-chart-host { height: clamp(320px, 58vh, 560px); min-height: 320px; }
+            #tradeView.order-inputs-collapsed .live-market-chart-host { height: clamp(360px, 70vh, 700px); }
             #tradeView .chart-card-heading { align-items: flex-start; flex-direction: column; }
             #tradeView .chart-controls { justify-content: flex-start; width: 100%; }
             #tradeView .chart-control-label { display: none; }

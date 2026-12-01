@@ -234,6 +234,8 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.ok(chartControlsStart < timeframeControlStart && timeframeControlStart < indicatorControlStart);
   assert.match(appHtml, /class="chart-display-layout"[\s\S]*?id="chart-drawing-toolbar"[\s\S]*?id="tradingview-widget-container"/);
   assert.match(appHtml, /id="market-watchlist-toggle"[^>]*aria-controls="market-watchlist"[^>]*aria-expanded="true"/);
+  assert.match(appHtml, /id="order-inputs-toggle"[^>]*aria-controls="order-ticket-column"[^>]*aria-expanded="true"/);
+  assert.match(appHtml, /id="order-ticket-column" class="trade-order-column"/);
   assert.match(appHtml, /id="market-watchlist" class="card market-watchlist"/);
   assert.match(appHtml, /id="market-watchlist-list"/);
   assert.match(appHtml, /data-watchlist-filter="FOREX"/);
@@ -243,6 +245,12 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.match(appHtml, /id="forex-ticket-details"/);
   assert.match(appJs, /function renderMarketWatchlist\(\)/);
   assert.match(appJs, /function toggleMarketWatchlist\(\)/);
+  assert.match(appJs, /function toggleOrderInputs\(\)/);
+  assert.match(appJs, /order-inputs-toggle'\)\?\.addEventListener\('click', toggleOrderInputs\)/);
+  assert.match(appJs, /function resizeTradingChartsAfterLayoutChange\(\)[\s\S]*?chart\.resize\(width, height\)/);
+  assert.match(appCss, /#tradeView\.order-inputs-collapsed \.trade-order-column\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(appCss, /#tradeView\.order-inputs-collapsed \.trade-grid\s*\{[^}]*grid-template-areas:\s*"chart markets"/);
+  assert.match(appCss, /#tradeView\.order-inputs-collapsed\.market-watchlist-collapsed \.trade-grid\s*\{[^}]*grid-template-areas:\s*"chart"/);
   assert.match(appJs, /market-watchlist-toggle'\)\?\.addEventListener\('click', toggleMarketWatchlist\)/);
   assert.match(appJs, /setAttribute\('aria-expanded', String\(expanded\)\)/);
   assert.match(appJs, /getElementById\('chart-timeframe'\)\?\.addEventListener\('change', reloadLiveMarketChart\)/);

@@ -208,6 +208,9 @@
                         <button id="market-watchlist-toggle" class="console-market-watchlist-toggle" type="button" aria-controls="market-watchlist" aria-expanded="true" aria-label="Hide markets sidebar" title="Hide markets sidebar">
                             <span id="market-watchlist-toggle-label">Hide markets</span>
                         </button>
+                        <button id="order-inputs-toggle" class="console-market-watchlist-toggle" type="button" aria-controls="order-ticket-column" aria-expanded="true" aria-label="Hide trading inputs" title="Hide trading inputs">
+                            <span id="order-inputs-toggle-label">Hide inputs</span>
+                        </button>
                         <div class="console-market-modes" role="group" aria-label="Market class">
                             <button type="button" class="is-active" data-trade-market-mode="CRYPTO" onclick="switchTradingMarketMode('CRYPTO')">Crypto</button>
                             <button type="button" data-trade-market-mode="FOREX" onclick="switchTradingMarketMode('FOREX')">Forex</button>
@@ -307,7 +310,7 @@
 
                     <section class="card market-chat-card" aria-labelledby="market-chat-title">
                         <div class="market-chat-heading">
-                            <div>
+                            <div id="order-ticket-column" class="trade-order-column">
                                 <div id="market-chat-title" class="card-title">Market chat</div>
                                 <p id="market-chat-room" class="market-chat-room">Select a market to join its chat.</p>
                             </div>
