@@ -216,17 +216,23 @@ test('trading terminal keeps market status and chart controls on one line withou
 });
 
 test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
-  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261201-order-ticket"/);
+  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261201-trading-controls"/);
   assert.match(appHtml, /<body class="auth-locked trading-console-active">/);
-  assert.match(appHtml, /src="\/js\/app\.js\?v=20261201-order-ticket"/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261201-trading-controls"/);
   assert.match(appHtml, /class="console-navigation"/);
   assert.match(appHtml, /switchDashboardSection\('withdrawals'\)/);
   assert.match(appHtml, /switchDashboardSection\('payments'\)/);
   assert.match(appHtml, /href="faq\.html"/);
   assert.match(appHtml, /id="console-admin-nav-item"[^>]*hidden/);
   assert.match(appHtml, /id="console-support-nav-item"[^>]*hidden/);
-  assert.match(appHtml, /class="console-chart-intervals"[\s\S]*?data-chart-timeframe="5m"/);
+  assert.match(appHtml, /class="console-chart-timeframe"[\s\S]*?<select id="chart-timeframe" aria-label="Chart interval">[\s\S]*?<option value="5m" selected>5m<\/option>[\s\S]*?<option value="1d">1d<\/option>/);
+  const toolbarActionsStart = appHtml.indexOf('<div class="console-toolbar-actions">');
+  const timeframeControlStart = appHtml.indexOf('<label class="console-chart-timeframe">');
+  const marketModesStart = appHtml.indexOf('<div class="console-market-modes"', toolbarActionsStart);
+  assert.ok(toolbarActionsStart < timeframeControlStart && timeframeControlStart < marketModesStart);
   assert.match(appHtml, /class="chart-display-layout"[\s\S]*?id="chart-drawing-toolbar"[\s\S]*?id="tradingview-widget-container"/);
+  assert.match(appHtml, /id="market-watchlist-toggle"[^>]*aria-controls="market-watchlist"[^>]*aria-expanded="true"/);
+  assert.match(appHtml, /id="market-watchlist" class="card market-watchlist"/);
   assert.match(appHtml, /id="market-watchlist-list"/);
   assert.match(appHtml, /data-watchlist-filter="FOREX"/);
   assert.match(appHtml, /id="order-sell-quote"/);
@@ -234,10 +240,23 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.match(appHtml, /id="order-size-range"/);
   assert.match(appHtml, /id="forex-ticket-details"/);
   assert.match(appJs, /function renderMarketWatchlist\(\)/);
+  assert.match(appJs, /function toggleMarketWatchlist\(\)/);
+  assert.match(appJs, /market-watchlist-toggle'\)\?\.addEventListener\('click', toggleMarketWatchlist\)/);
+  assert.match(appJs, /setAttribute\('aria-expanded', String\(expanded\)\)/);
+  assert.match(appJs, /getElementById\('chart-timeframe'\)\?\.addEventListener\('change', reloadLiveMarketChart\)/);
+  assert.match(appJs, /'1d': \{ seconds: 86400, binance: '1d', bitget: '1D' \}/);
+  assert.match(appCss, /@media \(max-width: 600px\)[\s\S]*?\.console-toolbar-actions \{ flex-wrap: nowrap; gap: 5px; \}/);
+  assert.match(appCss, /@media \(max-width: 600px\)[\s\S]*?\.console-chart-timeframe > span \{ display: inline; font-size: 8px; \}/);
+  assert.match(appCss, /#tradeView\.market-watchlist-collapsed \.trade-grid\s*\{[^}]*grid-template-areas:\s*"chart ticket"/);
+  assert.match(appCss, /#tradeView\.market-watchlist-collapsed \.market-watchlist\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(appCss, /\.market-watchlist-list\s*\{[^}]*flex:\s*1 1 auto[^}]*overflow-y:\s*auto[^}]*padding-inline-end:\s*12px[^}]*scrollbar-gutter:\s*stable/);
+  assert.match(appCss, /\.market-watchlist-list::-webkit-scrollbar\s*\{\s*width:\s*10px;\s*\}/);
   assert.match(appJs, /function selectWatchlistMarket\(symbol\)/);
   assert.match(appJs, /const pipValue = units \* pipSize \* quoteToUsd/);
   assert.match(appCss, /grid-template-columns: minmax\(0, 1fr\) minmax\(360px, 430px\) minmax\(300px, 420px\)/);
   assert.match(appCss, /@media \(max-width: 900px\)/);
+  assert.match(appCss, /@media \(max-width: 900px\)[\s\S]*?#tradeView\.market-watchlist-collapsed \.trade-grid\s*\{[^}]*grid-template-areas:\s*"chart" "ticket"/);
+  assert.match(appCss, /@media \(max-width: 1320px\)[\s\S]*?#tradeView\.market-watchlist-collapsed \.trade-grid\s*\{[^}]*grid-template-areas:\s*"chart ticket"/);
 });
 
 test('order entry keeps quotes, sizing, and exit controls separated at narrow widths', () => {
@@ -513,7 +532,7 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
   assert.match(appCss, /\.order-actions \.btn-sell\s*\{[^}]*#ff638e/);
   assert.match(appCss, /\.order-actions button\.btn-buy:not\(\.nav-tab\):not\(\.admin-section-tab\)\s*\{[^}]*rgba\(114, 240, 195, 0\.2\)[^}]*color: #72f0c3[^}]*rgba\(114, 240, 195, 0\.08\)/);
   assert.match(appCss, /\.order-actions button\.btn-sell:not\(\.nav-tab\):not\(\.admin-section-tab\)\s*\{[^}]*rgba\(255, 99, 142, 0\.2\)[^}]*rgba\(255, 99, 142, 0\.08\)/);
-  assert.match(appHtml, /id="chart-timeframe"[\s\S]*?<option value="1d">1d<\/option>/);
+  assert.match(appHtml, /id="chart-timeframe"[\s\S]*?<option value="1m">1m<\/option>[\s\S]*?<option value="5m" selected>5m<\/option>[\s\S]*?<option value="15m">15m<\/option>[\s\S]*?<option value="1h">1h<\/option>[\s\S]*?<option value="4h">4h<\/option>[\s\S]*?<option value="1d">1d<\/option>/);
   assert.match(appHtml, /id="chart-indicator-select"/);
   assert.match(appHtml, /<option value="MACD">MACD<\/option>/);
   assert.match(appHtml, /<option value="VOLUME">Volume<\/option>/);

@@ -512,6 +512,7 @@ let connectedWallet = null;
                 const row = event.target.closest('[data-market-symbol]');
                 if (row) selectWatchlistMarket(row.dataset.marketSymbol);
             });
+            document.getElementById('market-watchlist-toggle')?.addEventListener('click', toggleMarketWatchlist);
             document.querySelector('.market-watchlist-filters')?.addEventListener('click', event => {
                 const button = event.target.closest('[data-watchlist-filter]');
                 if (!button) return;
@@ -523,19 +524,7 @@ let connectedWallet = null;
                     document.querySelector('.console-navigation')?.removeAttribute('open');
                 }
             });
-            document.querySelector('.console-chart-intervals')?.addEventListener('click', event => {
-                const button = event.target.closest('[data-chart-timeframe]');
-                const select = document.getElementById('chart-timeframe');
-                if (!button || !select) return;
-                select.value = button.dataset.chartTimeframe;
-                syncChartTimeframeControls();
-                reloadLiveMarketChart();
-            });
-            document.getElementById('chart-timeframe')?.addEventListener('change', () => {
-                syncChartTimeframeControls();
-                reloadLiveMarketChart();
-            });
-            syncChartTimeframeControls();
+            document.getElementById('chart-timeframe')?.addEventListener('change', reloadLiveMarketChart);
             document.getElementById('chart-drawing-toolbar')?.addEventListener('click', event => {
                 const toolButton = event.target.closest('[data-chart-drawing-tool]');
                 if (toolButton) {
@@ -793,6 +782,21 @@ let connectedWallet = null;
                 button.classList.toggle('is-active', selected);
                 button.setAttribute('aria-pressed', String(selected));
             });
+        }
+
+        function toggleMarketWatchlist() {
+            const tradeView = document.getElementById('tradeView');
+            const toggle = document.getElementById('market-watchlist-toggle');
+            const label = document.getElementById('market-watchlist-toggle-label');
+            if (!tradeView || !toggle || !label) return;
+
+            const expanded = tradeView.classList.contains('market-watchlist-collapsed');
+            tradeView.classList.toggle('market-watchlist-collapsed', !expanded);
+            toggle.setAttribute('aria-expanded', String(expanded));
+            const action = expanded ? 'Hide' : 'Show';
+            label.textContent = `${action} markets`;
+            toggle.setAttribute('aria-label', `${action} markets sidebar`);
+            toggle.title = `${action} markets sidebar`;
         }
 
         function updateMarketWatchlistQuote(market, quote) {
@@ -1710,15 +1714,6 @@ let connectedWallet = null;
             const select = document.getElementById('order-symbol');
             const option = select?.selectedOptions?.[0];
             if (option) initLiveMarketChart(option.dataset.pair, option.dataset.source);
-        }
-
-        function syncChartTimeframeControls() {
-            const timeframe = document.getElementById('chart-timeframe')?.value || '5m';
-            document.querySelectorAll('[data-chart-timeframe]').forEach(button => {
-                const isSelected = button.dataset.chartTimeframe === timeframe;
-                button.classList.toggle('is-active', isSelected);
-                button.setAttribute('aria-pressed', String(isSelected));
-            });
         }
 
         function renderChartTradeOverlays(trades) {
