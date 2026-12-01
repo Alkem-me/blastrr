@@ -131,6 +131,8 @@ let connectedWallet = null;
         let adminOperationsPollTimer = null;
         let adminOperationsPollInFlight = false;
         let adminOperationsLoaded = false;
+        let adminStaffIpAlertsPollInFlight = false;
+        let adminStaffIpAlertsLoaded = false;
         let dashboardInitialized = false;
         let dashboardAuthenticated = false;
         let disclaimerGateMode = 'login';
@@ -6194,6 +6196,7 @@ let connectedWallet = null;
         function disconnectWallet() {
             resetDashboardToTradeView();
             currentWalletIsAdmin = false;
+            clearAdminOperationsNotices();
             currentWalletIsSupport = false;
             currentWalletIsBusinessDevelopment = false;
             currentWalletCanReviewStaffActivity = false;
@@ -6288,6 +6291,7 @@ let connectedWallet = null;
                 if (!res.ok) throw new Error('Unable to verify wallet role.');
                 const data = await res.json();
                 currentWalletIsAdmin = Boolean(data.isAdmin);
+                if (!currentWalletIsAdmin) clearAdminOperationsNotices();
                 currentWalletIsSupport = Boolean(data.isSupportStaff) && !currentWalletIsAdmin;
                 currentWalletIsBusinessDevelopment = Boolean(data.isBusinessDevelopment) && !currentWalletIsAdmin;
                 currentCustomStaffRole = !currentWalletIsAdmin && data.isCustomStaff ? data.customStaffRole : null;
@@ -6324,6 +6328,7 @@ let connectedWallet = null;
             } catch (err) {
                 console.error(err);
                 currentWalletIsAdmin = false;
+                clearAdminOperationsNotices();
                 currentWalletIsSupport = false;
                 currentWalletIsBusinessDevelopment = false;
                 currentCustomStaffRole = null;
@@ -8013,6 +8018,7 @@ let connectedWallet = null;
                 case 'TICKET_OPENED': return `New support ticket from ${walletLabel}: ${event.plan_name}`;
                 case 'REVIEW_PENDING': return `New homepage review from ${walletLabel}`;
                 case 'REWARD_PACK_OUT_OF_STOCK': return event.plan_name || 'A Battle Pass reward pack is out of stock.';
+                case 'STAFF_TRADER_IP_OVERLAP': return event.message || event.plan_name || 'Staff and trader wallets signed in from the same IP.';
                 default: return 'Platform activity';
             }
         }
@@ -8063,7 +8069,7 @@ let connectedWallet = null;
 
         function showAdminOperationsNotice(event) {
             const host = document.getElementById('admin-ops-notices');
-            if (!host) return;
+            if (!host || !currentWalletIsAdmin || !dashboardAuthenticated) return;
             const notice = document.createElement('div');
             notice.className = 'admin-ops-notice';
             const text = document.createElement('strong');
@@ -8071,6 +8077,10 @@ let connectedWallet = null;
             notice.append(text);
             host.prepend(notice);
             window.setTimeout(() => notice.remove(), 15000);
+        }
+
+        function clearAdminOperationsNotices() {
+            document.getElementById('admin-ops-notices')?.replaceChildren();
         }
 
         async function loadAdminOperationsDashboard() {
@@ -8152,11 +8162,15 @@ let connectedWallet = null;
 
         function startAdminOperationsPolling() {
             if (adminOperationsPollTimer) clearInterval(adminOperationsPollTimer);
+            adminStaffIpAlertsLoaded = false;
+            loadAdminStaffIpAlerts();
             adminOperationsPollTimer = setInterval(() => {
-                if (currentWalletIsAdmin && dashboardAuthenticated &&
-                    document.getElementById('adminView')?.classList.contains('active')) {
-                    loadAdminOperationsDashboard();
-                    if (document.getElementById('admin-support-inbox-panel')?.hidden === false) loadAdminTickets();
+                if (currentWalletIsAdmin && dashboardAuthenticated) {
+                    loadAdminStaffIpAlerts();
+                    if (document.getElementById('adminView')?.classList.contains('active')) {
+                        loadAdminOperationsDashboard();
+                        if (document.getElementById('admin-support-inbox-panel')?.hidden === false) loadAdminTickets();
+                    }
                 }
             }, 15000);
         }
@@ -8235,7 +8249,7 @@ let connectedWallet = null;
                         assignmentForm.reset();
                         await loadAdminStaffRoles();
                         await loadAdminBusinessDevelopmentStaff();
-                        await loadAdminStaffWorkIps();
+                        await loadAdminStaffIpAlerts();
                     } catch (error) {
                         if (feedback) feedback.textContent = error.message;
                     }
@@ -8288,7 +8302,7 @@ let connectedWallet = null;
                         });
                         await loadAdminStaffRoles();
                         await loadAdminBusinessDevelopmentStaff();
-                        await loadAdminStaffWorkIps();
+                        await loadAdminStaffIpAlerts();
                     } catch (error) {
                         alert(error.message);
                     }
@@ -9874,7 +9888,7 @@ let connectedWallet = null;
             await Promise.all([
                 loadAdminBusinessDevelopmentStaff(),
                 loadAdminBusinessDevelopmentCreators(),
-                loadAdminStaffWorkIps(),
+                loadAdminStaffIpAlerts(),
                 loadAdminBusinessDevelopmentPromoRequests(),
                 loadAdminBusinessDevelopmentConversations()
             ]);
@@ -9926,22 +9940,73 @@ let connectedWallet = null;
             }
         }
 
-        async function loadAdminStaffWorkIps() {
-            const container = document.getElementById('admin-staff-work-ips');
-            const attemptsContainer = document.getElementById('admin-staff-ip-attempts');
-            if (!container || !attemptsContainer) return;
+        async function loadAdminStaffIpAlerts() {
+            if (!currentWalletIsAdmin || adminStaffIpAlertsPollInFlight) return;
+            adminStaffIpAlertsPollInFlight = true;
             try {
-                const response = await walletFetch('/api/admin/staff-work-ips');
+                const response = await walletFetch('/api/admin/staff-ip-alerts');
                 const data = await response.json();
-                if (!response.ok) throw new Error(data.error || 'Unable to load approved staff locations.');
-                container.innerHTML = data.staff?.length ? data.staff.map(member => {
-                    const addresses = String(member.approved_ips || '').split(',').filter(Boolean);
-                    return `<article class="support-ticket-card"><strong>${escapeHTML(member.role)} · ${escapeHTML(member.wallet_address)}</strong><p class="support-ticket-meta">${addresses.length ? addresses.map(ip => `<span><code>${escapeHTML(ip)}</code> <button type="button" class="btn-sell" data-staff-ip-remove-wallet="${escapeHTML(member.wallet_address)}" data-staff-ip-remove-address="${escapeHTML(ip)}">Remove</button></span>`).join('<br>') : 'No approved locations yet'}</p>${addresses.length < 2 ? `<form class="admin-search-form" data-staff-ip-approve-form="${escapeHTML(member.wallet_address)}"><label>Approve IP <input type="text" inputmode="decimal" maxlength="45" required></label><button class="btn-wallet" type="submit">Approve location</button></form>` : '<small>Maximum of two locations reached.</small>'}</article>`;
-                }).join('') : '<p class="account-chart-empty">No active Support or BD staff.</p>';
-                attemptsContainer.innerHTML = data.attempts?.length ? `<h3>Unapproved location attempts</h3>${data.attempts.map(attempt => `<article class="support-ticket-card"><strong>${escapeHTML(attempt.wallet_address)}</strong><p class="support-ticket-meta"><code>${escapeHTML(attempt.ip_address)}</code> · ${Number(attempt.attempt_count)} attempts · Last ${escapeHTML(new Date(attempt.last_attempt_at).toLocaleString())}</p><button type="button" class="btn-wallet" data-staff-ip-approve-wallet="${escapeHTML(attempt.wallet_address)}" data-staff-ip-approve-address="${escapeHTML(attempt.ip_address)}">Approve this IP</button></article>`).join('')}` : '<p class="account-chart-empty">No unapproved staff location attempts.</p>';
+                if (!response.ok) throw new Error(data.error || 'Unable to load shared-IP alerts.');
+                if (!currentWalletIsAdmin || !dashboardAuthenticated) return;
+                const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+                const container = document.getElementById('admin-staff-ip-alerts');
+                if (container) {
+                    container.innerHTML = alerts.length ? alerts.map(alert => `
+                        <article class="support-ticket-card">
+                            <strong>${escapeHTML(alert.message)}</strong>
+                            <p class="support-ticket-meta">${escapeHTML(new Date(alert.created_at).toLocaleString())} · Informational only; no automatic action was taken.</p>
+                        </article>`).join('') : '<p class="account-chart-empty">No shared staff/trader IP alerts recorded.</p>';
+                }
+                const storageKey = `blastrr-admin-seen-staff-ip-alerts:${getConnectedWalletOwnerKey() || ''}`;
+                let seenIds = [];
+                try {
+                    seenIds = JSON.parse(localStorage.getItem(storageKey) || '[]');
+                    if (!Array.isArray(seenIds)) seenIds = [];
+                } catch {
+                    seenIds = [];
+                }
+                const seen = new Set(seenIds);
+                const operationStorageKey = `blastrr-admin-seen-operations:${getConnectedWalletOwnerKey() || ''}`;
+                let operationSeenIds = [];
+                try {
+                    operationSeenIds = JSON.parse(localStorage.getItem(operationStorageKey) || '[]');
+                    if (!Array.isArray(operationSeenIds)) operationSeenIds = [];
+                } catch {
+                    operationSeenIds = [];
+                }
+                const operationSeen = new Set(operationSeenIds);
+                const initialLoad = !adminStaffIpAlertsLoaded;
+                const cutoff = Date.now() - 60000;
+                const newAlerts = alerts.filter(alert => {
+                    const eventId = `admin-notification:${alert.event_key}`;
+                    const createdAt = Date.parse(String(alert.created_at || '').replace(' ', 'T') + 'Z');
+                    return !seen.has(eventId) && (!initialLoad || (Number.isFinite(createdAt) && createdAt >= cutoff));
+                });
+                alerts.forEach(alert => {
+                    const eventId = `admin-notification:${alert.event_key}`;
+                    seen.add(eventId);
+                    operationSeen.add(eventId);
+                });
+                try {
+                    localStorage.setItem(storageKey, JSON.stringify([...seen].slice(-100)));
+                    localStorage.setItem(operationStorageKey, JSON.stringify([...operationSeen].slice(-100)));
+                } catch (storageError) {
+                    console.warn('Unable to persist shared-IP alert notifications:', storageError);
+                }
+                adminStaffIpAlertsLoaded = true;
+                newAlerts.forEach(alert => showAdminOperationsNotice({
+                    event_type: 'STAFF_TRADER_IP_OVERLAP',
+                    message: alert.message,
+                    occurred_at: alert.created_at
+                }));
             } catch (error) {
-                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
-                attemptsContainer.replaceChildren();
+                console.error('Unable to refresh shared staff/trader IP alerts:', error);
+                const container = document.getElementById('admin-staff-ip-alerts');
+                if (container && !container.querySelector('.support-ticket-card')) {
+                    container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                }
+            } finally {
+                adminStaffIpAlertsPollInFlight = false;
             }
         }
 
@@ -10040,56 +10105,6 @@ let connectedWallet = null;
                         });
                         if (result.codes?.length) alert(`Issued promo codes: ${result.codes.join(', ')}`);
                         await loadAdminBusinessDevelopmentPromoRequests();
-                    } catch (error) {
-                        alert(error.message);
-                    }
-                });
-            }
-            const ipContainer = document.getElementById('admin-staff-work-ips');
-            if (ipContainer && ipContainer.dataset.listenerAttached !== 'true') {
-                ipContainer.dataset.listenerAttached = 'true';
-                ipContainer.addEventListener('submit', async event => {
-                    const form = event.target.closest('[data-staff-ip-approve-form]');
-                    if (!form) return;
-                    event.preventDefault();
-                    const ipAddress = form.querySelector('input')?.value.trim();
-                    try {
-                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-work-ips/action', {
-                            staff_wallet: form.dataset.staffIpApproveForm, ip_address: ipAddress, action: 'APPROVE'
-                        });
-                        await loadAdminStaffWorkIps();
-                    } catch (error) {
-                        alert(error.message);
-                    }
-                });
-                ipContainer.addEventListener('click', async event => {
-                    const button = event.target.closest('[data-staff-ip-remove-wallet]');
-                    if (!button) return;
-                    try {
-                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-work-ips/action', {
-                            staff_wallet: button.dataset.staffIpRemoveWallet,
-                            ip_address: button.dataset.staffIpRemoveAddress,
-                            action: 'REMOVE'
-                        });
-                        await loadAdminStaffWorkIps();
-                    } catch (error) {
-                        alert(error.message);
-                    }
-                });
-            }
-            const attemptsContainer = document.getElementById('admin-staff-ip-attempts');
-            if (attemptsContainer && attemptsContainer.dataset.listenerAttached !== 'true') {
-                attemptsContainer.dataset.listenerAttached = 'true';
-                attemptsContainer.addEventListener('click', async event => {
-                    const button = event.target.closest('[data-staff-ip-approve-wallet]');
-                    if (!button) return;
-                    try {
-                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-work-ips/action', {
-                            staff_wallet: button.dataset.staffIpApproveWallet,
-                            ip_address: button.dataset.staffIpApproveAddress,
-                            action: 'APPROVE'
-                        });
-                        await loadAdminStaffWorkIps();
                     } catch (error) {
                         alert(error.message);
                     }

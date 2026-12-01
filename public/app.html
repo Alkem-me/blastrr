@@ -161,6 +161,7 @@
     </header>
 
     <main hidden>
+        <div id="admin-ops-notices" class="admin-ops-notices" role="status" aria-live="polite"></div>
         <!-- 1. TRADE TERMINAL VIEW (SPOT + PERPETUALS) -->
         <aside id="wallet-security-warning" class="wallet-security-warning" role="alert" hidden>
             <div>
@@ -1374,7 +1375,6 @@
                     <a class="admin-quick-action" href="#admin-review-management">Review moderation <span>Publish or hide reviews</span></a>
                 </div>
             </nav>
-            <div id="admin-ops-notices" class="admin-ops-notices" role="status" aria-live="polite"></div>
             <div class="admin-dashboard-grid" aria-label="Operations summary">
                 <article class="admin-dashboard-metric"><span>Active wallet sessions</span><strong id="admin-active-wallets">—</strong></article>
                 <article class="admin-dashboard-metric"><span>Wallets connected (tracked)</span><strong id="admin-all-time-wallets">—</strong></article>
@@ -1532,10 +1532,9 @@
                     <div id="admin-bd-creators-list" class="support-card-list"><p class="account-chart-empty">Loading creator assignments…</p></div>
                 </div>
                 <div class="card">
-                    <div class="card-title">Approved staff work locations</div>
-                    <p class="support-note">Support, BD, and custom staff can sign in only from their approved IP addresses, with a maximum of two locations per staff wallet. Their first successful sign-in enrolls one location; approve any second location here.</p>
-                    <div id="admin-staff-work-ips" class="support-card-list"><p class="account-chart-empty">Loading staff locations…</p></div>
-                    <div id="admin-staff-ip-attempts" class="support-card-list"><p class="account-chart-empty">Loading unapproved sign-in attempts…</p></div>
+                    <div class="card-title">Shared staff and trader IP alerts</div>
+                    <p class="support-note">Admins are notified when an assigned staff wallet and a trader wallet sign in from the same IP. These alerts are informational only; no automatic restriction is applied.</p>
+                    <div id="admin-staff-ip-alerts" class="support-card-list"><p class="account-chart-empty">Loading shared-IP alerts…</p></div>
                 </div>
                 <div class="card">
                     <div class="card-title">Free promo account requests</div>

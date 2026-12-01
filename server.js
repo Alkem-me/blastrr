@@ -874,66 +874,6 @@ function guardSupportStaffAccess(wallet, req, res, next) {
   );
 }
 
-function enforceStaffWorkIp(wallet, ipAddress, allowFirstLocation, res, next) {
-  const walletPredicate = getWalletType(wallet) === 'SOLANA'
-    ? 'wallet_address = ?'
-    : 'LOWER(wallet_address) = LOWER(?)';
-  db.get(
-    `SELECT
-       EXISTS (SELECT 1 FROM admins WHERE ${walletPredicate.replaceAll('wallet_address', 'admins.wallet_address')}) AS is_admin,
-       EXISTS (SELECT 1 FROM support_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'support_staff.wallet_address')} AND active = 1) AS is_support,
-       (EXISTS (SELECT 1 FROM business_development_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1)
-         OR EXISTS (SELECT 1 FROM custom_staff_assignments a
-           JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
-           JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
-           WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1)) AS is_bd,
-       EXISTS (SELECT 1 FROM custom_staff_assignments a
-         JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
-         WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_custom`,
-    [wallet, wallet, wallet, wallet, wallet],
-    (roleErr, roles) => {
-      if (roleErr) return res.status(500).json({ error: 'Unable to verify staff network access.' });
-      if (roles?.is_admin || (!roles?.is_support && !roles?.is_bd && !roles?.is_custom)) return next();
-      db.get(
-        `SELECT COUNT(*) AS approved_count,
-                MAX(CASE WHEN ip_address = ? THEN 1 ELSE 0 END) AS is_approved
-         FROM staff_work_ips WHERE ${walletPredicate}`,
-        [ipAddress, wallet],
-        (lookupErr, state) => {
-          if (lookupErr) return res.status(500).json({ error: 'Unable to verify approved staff work locations.' });
-          if (Number(state?.is_approved) === 1) return next();
-          if (allowFirstLocation && Number(state?.approved_count) === 0 && ipAddress !== 'unknown') {
-            return db.run(
-              `INSERT OR IGNORE INTO staff_work_ips (wallet_address, ip_address, approved_by)
-               VALUES (?, ?, 'FIRST_SIGN_IN')`,
-              [wallet, ipAddress],
-              insertErr => {
-                if (insertErr) return res.status(500).json({ error: 'Unable to register the first staff work location.' });
-                enforceStaffWorkIp(wallet, ipAddress, false, res, next);
-              }
-            );
-          }
-          db.run(
-            'INSERT INTO staff_ip_access_attempts (wallet_address, ip_address) VALUES (?, ?)',
-            [wallet, ipAddress],
-            attemptErr => {
-              if (attemptErr) return res.status(500).json({ error: 'Unable to record the unapproved staff location.' });
-              res.status(403).json({
-                error: 'This Support or Business Development wallet may only sign in from its approved work locations. Ask an administrator to approve this location.',
-                staff_work_ip_blocked: true
-              });
-            }
-          );
-        }
-      );
-    }
-  );
-}
-
-function enforceStaffWorkIpAtLogin(req, res, next) {
-  enforceStaffWorkIp(req.walletAddress, req.ip || 'unknown', true, res, next);
-}
-
 function requireWalletSession(req, res, next) {
   const authorization = req.get('authorization') || '';
   const match = /^Bearer ([a-f0-9]{64})$/.exec(authorization);
@@ -962,9 +902,7 @@ function requireWalletSession(req, res, next) {
         req.walletSessionTokenHash = tokenHash;
         req.walletSessionReauthenticatedAt = session.reauthenticated_at;
         req.walletSessionIdleMs = Math.max(0, Date.now() - Number(session.last_seen_at));
-        enforceStaffWorkIp(req.walletAddress, req.ip || 'unknown', false, res, () =>
-          guardSupportStaffAccess(req.walletAddress, req, res, next)
-        );
+        guardSupportStaffAccess(req.walletAddress, req, res, next);
       });
     }
   );
@@ -1575,7 +1513,13 @@ function recordWalletLogin(wallet, ipAddress, callback) {
                         [wallet, ipAddress, isNewIp],
                         insertErr => {
                           if (insertErr) return rollback(insertErr);
-                          db.run('COMMIT', commitErr => commitErr ? rollback(commitErr) : callback(null, { isNewIp }));
+                          db.run('COMMIT', commitErr => {
+                            if (commitErr) return rollback(commitErr);
+                            recordStaffTraderIpOverlap(wallet, ipAddress, alertErr => {
+                              if (alertErr) console.error('Unable to check for shared staff/trader login IP:', alertErr.message);
+                              callback(null, { isNewIp });
+                            });
+                          });
                         }
                       );
                     }
@@ -1587,6 +1531,92 @@ function recordWalletLogin(wallet, ipAddress, callback) {
         }
       );
     });
+  });
+}
+
+function getWalletActivityClassification(wallet, callback) {
+  const walletPredicate = getWalletAddressPredicate('wallet_address', wallet);
+  const qualifyWallet = table => walletPredicate.replaceAll('wallet_address', `${table}.wallet_address`);
+  db.get(
+    `SELECT
+       EXISTS (SELECT 1 FROM admins WHERE ${qualifyWallet('admins')}) AS is_admin,
+       (EXISTS (SELECT 1 FROM support_staff WHERE ${qualifyWallet('support_staff')} AND active = 1)
+         OR EXISTS (SELECT 1 FROM business_development_staff WHERE ${qualifyWallet('business_development_staff')} AND active = 1)
+         OR EXISTS (SELECT 1 FROM custom_staff_assignments a
+           JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+           WHERE ${qualifyWallet('a')} AND a.active = 1)) AS is_staff,
+       (EXISTS (SELECT 1 FROM accounts WHERE ${qualifyWallet('accounts')})
+         OR EXISTS (SELECT 1 FROM purchases WHERE ${qualifyWallet('purchases')})) AS is_trader`,
+    [wallet, wallet, wallet, wallet, wallet, wallet],
+    callback
+  );
+}
+
+function areWalletAddressesEqual(first, second) {
+  if (getWalletType(first) === 'SOLANA' || getWalletType(second) === 'SOLANA') return first === second;
+  return String(first || '').toLowerCase() === String(second || '').toLowerCase();
+}
+
+function recordStaffTraderIpOverlap(wallet, ipAddress, callback) {
+  if (!ipAddress || ipAddress === 'unknown') return callback(null);
+  getWalletActivityClassification(wallet, (classificationErr, classification) => {
+    if (classificationErr) return callback(classificationErr);
+    if (classification?.is_admin || (!classification?.is_staff && !classification?.is_trader)) return callback(null);
+    db.all(
+      `SELECT wallet_address FROM user_login_ip_events
+       WHERE ip_address = ?
+       GROUP BY wallet_address
+       ORDER BY MAX(id) DESC LIMIT 100`,
+      [ipAddress],
+      (walletsErr, rows) => {
+        if (walletsErr) return callback(walletsErr);
+        const peers = (rows || []).map(row => row.wallet_address)
+          .filter(peerWallet => !areWalletAddressesEqual(peerWallet, wallet));
+        const overlaps = [];
+        let index = 0;
+        const inspectNext = () => {
+          if (index >= peers.length) return saveNext();
+          const peerWallet = peers[index++];
+          getWalletActivityClassification(peerWallet, (peerErr, peer) => {
+            if (peerErr) return callback(peerErr);
+            if (peer?.is_admin) return inspectNext();
+            if (classification.is_staff && peer?.is_trader && !peer?.is_staff) {
+              overlaps.push({ staffWallet: wallet, traderWallet: peerWallet });
+            } else if (!classification.is_staff && classification.is_trader && peer?.is_staff) {
+              overlaps.push({ staffWallet: peerWallet, traderWallet: wallet });
+            }
+            inspectNext();
+          });
+        };
+        let saved = 0;
+        const saveNext = () => {
+          if (saved >= overlaps.length) return callback(null);
+          const overlap = overlaps[saved++];
+          const day = new Date().toISOString().slice(0, 10);
+          const staffWalletKey = getWalletType(overlap.staffWallet) === 'SOLANA'
+            ? overlap.staffWallet
+            : overlap.staffWallet.toLowerCase();
+          const traderWalletKey = getWalletType(overlap.traderWallet) === 'SOLANA'
+            ? overlap.traderWallet
+            : overlap.traderWallet.toLowerCase();
+          const ipHash = crypto.createHash('sha256').update(ipAddress).digest('hex');
+          const eventKey = `staff-trader-ip-overlap:${day}:${crypto.createHash('sha256')
+            .update(`${staffWalletKey}\0${traderWalletKey}\0${ipHash}`).digest('hex')}`;
+          const message = `Shared IP alert: staff wallet ${overlap.staffWallet} and trader wallet ${overlap.traderWallet} signed in from ${ipAddress}. No automatic action was taken.`;
+          db.run(
+            `INSERT OR IGNORE INTO admin_notifications (event_key, event_type, message, metadata_json)
+             VALUES (?, 'STAFF_TRADER_IP_OVERLAP', ?, ?)`,
+            [eventKey, message, JSON.stringify({
+              staff_wallet: overlap.staffWallet,
+              trader_wallet: overlap.traderWallet,
+              ip_address: ipAddress
+            })],
+            insertErr => insertErr ? callback(insertErr) : saveNext()
+          );
+        };
+        inspectNext();
+      }
+    );
   });
 }
 
@@ -2615,7 +2645,7 @@ app.post('/api/auth/trade-challenge', sensitiveLimiter, challengeLimiter, (req, 
   );
 });
 
-app.post('/api/auth/wallet-session', sensitiveLimiter, requireTradeSignature, enforceStaffWorkIpAtLogin, walletSessionLimiter, (req, res) => {
+app.post('/api/auth/wallet-session', sensitiveLimiter, requireTradeSignature, walletSessionLimiter, (req, res) => {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = Date.now() + WALLET_SESSION_DURATION_MS;
   const wallet = req.walletAddress;
@@ -5763,7 +5793,8 @@ app.get('/api/admin/operations/dashboard', requireWalletSession, requireAdminSes
                                 '' AS wallet_address, '' AS username, NULL AS tx_hash, NULL AS chain_id,
                                 0 AS amount_usdt, NULL AS payment_asset, 1 AS quantity,
                                 n.message AS plan_name, NULL AS account_id, NULL AS status, NULL AS withdrawal_type
-                         FROM admin_notifications n WHERE n.event_type = 'REWARD_PACK_OUT_OF_STOCK'
+                         FROM admin_notifications n
+                         WHERE n.event_type IN ('REWARD_PACK_OUT_OF_STOCK', 'STAFF_TRADER_IP_OVERLAP')
                          ORDER BY occurred_at DESC LIMIT 50`,
                         [],
                         (eventErr, events) => {
@@ -7428,82 +7459,15 @@ app.post('/api/admin/business-development/assignments', sensitiveLimiter, requir
   );
 });
 
-app.get('/api/admin/staff-work-ips', requireWalletSession, requireAdminSession, (req, res) => {
+app.get('/api/admin/staff-ip-alerts', requireWalletSession, requireAdminSession, (req, res) => {
   db.all(
-    `WITH staff AS (
-       SELECT wallet_address, 'SUPPORT' AS role FROM support_staff WHERE active = 1
-       UNION ALL
-       SELECT wallet_address, 'BUSINESS_DEVELOPMENT' AS role FROM business_development_staff WHERE active = 1
-       UNION ALL
-       SELECT a.wallet_address, r.name AS role
-       FROM custom_staff_assignments a
-       JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
-       WHERE a.active = 1
-     )
-     SELECT staff.wallet_address, staff.role,
-            GROUP_CONCAT(DISTINCT allowed.ip_address) AS approved_ips,
-            COUNT(DISTINCT allowed.ip_address) AS approved_ip_count
-     FROM staff LEFT JOIN staff_work_ips allowed
-       ON LOWER(allowed.wallet_address) = LOWER(staff.wallet_address)
-     GROUP BY staff.wallet_address, staff.role ORDER BY staff.role, staff.wallet_address`,
+    `SELECT event_key, message, created_at
+     FROM admin_notifications WHERE event_type = 'STAFF_TRADER_IP_OVERLAP'
+     ORDER BY created_at DESC LIMIT 100`,
     [],
-    (staffErr, staff) => {
-      if (staffErr) return res.status(500).json({ error: 'Unable to load approved staff work locations.' });
-      db.all(
-        `SELECT wallet_address, ip_address, MAX(created_at) AS last_attempt_at,
-                COUNT(*) AS attempt_count
-         FROM staff_ip_access_attempts WHERE created_at >= datetime('now', '-90 days')
-         GROUP BY LOWER(wallet_address), ip_address
-         ORDER BY last_attempt_at DESC LIMIT 200`,
-        [],
-        (attemptErr, attempts) => {
-          if (attemptErr) return res.status(500).json({ error: 'Unable to load unapproved staff location attempts.' });
-          res.json({ staff: staff || [], attempts: attempts || [] });
-        }
-      );
-    }
-  );
-});
-
-app.post('/api/admin/staff-work-ips/action', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
-  const wallet = typeof req.body?.staff_wallet === 'string' ? normalizeWalletAddress(req.body.staff_wallet) : '';
-  const ipAddress = typeof req.body?.ip_address === 'string' ? req.body.ip_address.trim() : '';
-  const action = req.body?.action;
-  if (!wallet || net.isIP(ipAddress) === 0 || !['APPROVE', 'REMOVE'].includes(action)) {
-    return res.status(400).json({ error: 'Choose a staff wallet, valid IP address, and location action.' });
-  }
-  if (action === 'APPROVE') {
-    return db.get(
-      'SELECT COUNT(*) AS count FROM staff_work_ips WHERE LOWER(wallet_address) = LOWER(?)',
-      [wallet],
-      (countErr, row) => {
-        if (countErr) return res.status(500).json({ error: 'Unable to count approved staff locations.' });
-        db.get(
-          `SELECT 1 FROM staff_work_ips WHERE LOWER(wallet_address) = LOWER(?) AND ip_address = ?`,
-          [wallet, ipAddress],
-          (existingErr, existing) => {
-            if (existingErr) return res.status(500).json({ error: 'Unable to verify the requested staff location.' });
-            if (existing) return res.json({ success: true, approved: true });
-            if (Number(row?.count) >= 2) return res.status(409).json({ error: 'Staff accounts may use no more than two approved work IP addresses.' });
-            db.run(
-              'INSERT INTO staff_work_ips (wallet_address, ip_address, approved_by) VALUES (?, ?, ?)',
-              [wallet, ipAddress, req.walletAddress],
-              insertErr => insertErr
-                ? res.status(500).json({ error: 'Unable to approve staff work location.' })
-                : res.json({ success: true, approved: true })
-            );
-          }
-        );
-      }
-    );
-  }
-  db.run(
-    `DELETE FROM staff_work_ips WHERE LOWER(wallet_address) = LOWER(?) AND ip_address = ?`,
-    [wallet, ipAddress],
-    function(removeErr) {
-      if (removeErr) return res.status(500).json({ error: 'Unable to remove approved staff work location.' });
-      if (this.changes !== 1) return res.status(404).json({ error: 'Approved staff work location not found.' });
-      res.json({ success: true, approved: false });
+    (err, alerts) => {
+      if (err) return res.status(500).json({ error: 'Unable to load shared staff/trader IP alerts.' });
+      res.json({ alerts: alerts || [] });
     }
   );
 });
