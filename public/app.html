@@ -167,22 +167,71 @@
             <button type="button" class="btn-wallet" onclick="switchView('profileView'); switchProfileSection('profile-support-panel')">Need help? Create a support ticket</button>
         </aside>
         <section id="tradeView" class="view-panel active">
+            <div class="trading-console-shell">
+                <div class="trading-console-toolbar">
+                    <details class="console-navigation">
+                        <summary aria-label="Open console navigation">
+                            <img class="console-brand-mark" src="/favicon.png" alt="">
+                            <span>BLASTRR</span>
+                            <span class="console-navigation-caret" aria-hidden="true">⌄</span>
+                        </summary>
+                        <div class="console-navigation-menu">
+                            <button type="button" data-maintenance-page="trade" onclick="switchView('tradeView')">Trading terminal</button>
+                            <button type="button" data-maintenance-page="trade" data-trade-market-mode="CRYPTO" onclick="switchTradingMarketMode('CRYPTO')">Crypto markets</button>
+                            <button type="button" data-maintenance-page="trade" data-trade-market-mode="FOREX" onclick="switchTradingMarketMode('FOREX')">Forex markets</button>
+                            <span>Dashboard</span>
+                            <button type="button" data-maintenance-page="accounts" data-dashboard-section="portfolio" data-dashboard-view="accountsView" onclick="switchDashboardSection('portfolio')">Accounts</button>
+                            <button type="button" data-maintenance-page="accounts" data-dashboard-section="withdrawals" data-dashboard-view="accountsView" onclick="switchDashboardSection('withdrawals')">Withdrawals</button>
+                            <button type="button" data-maintenance-page="accounts" data-dashboard-section="payments" data-dashboard-view="accountsView" onclick="switchDashboardSection('payments')">Transactions</button>
+                            <button type="button" data-maintenance-page="profile" data-dashboard-section="profile" data-dashboard-view="profileView" onclick="switchDashboardSection('profile')">Profile &amp; promos</button>
+                            <button type="button" data-maintenance-page="copytrading" onclick="switchView('copyTradingView')">Copy trading</button>
+                            <span>Community</span>
+                            <button type="button" data-maintenance-page="leaderboard" onclick="switchView('leaderboardView')">Leaderboard</button>
+                            <button type="button" data-maintenance-page="blastrrpass" onclick="switchView('blastrrPassView')">BlastrrPass</button>
+                            <button type="button" data-maintenance-page="plans" onclick="switchView('buyView')">Buy plans</button>
+                            <span>Help</span>
+                            <a data-maintenance-page="faq" href="faq.html">FAQ</a>
+                            <a data-maintenance-page="docs" href="docs.html">Documentation</a>
+                            <button id="console-admin-nav-item" type="button" onclick="switchView('adminView')" hidden>Admin control</button>
+                            <button id="console-support-nav-item" type="button" onclick="switchView('supportStaffView')" hidden>Support</button>
+                        </div>
+                    </details>
+                    <div class="console-market-context">
+                        <span class="console-market-eyebrow">MARKET</span>
+                        <strong id="console-selected-market">Loading markets…</strong>
+                        <span id="market-hours-status" class="market-hours-status" aria-label="Crypto markets trade 24/7/365" title="Crypto markets trade continuously. Exchange or platform maintenance may temporarily affect access.">
+                            <span class="market-hours-status-dot" aria-hidden="true"></span>
+                            24/7 TRADING LIVE
+                        </span>
+                    </div>
+                    <div class="console-chart-intervals" role="group" aria-label="Chart interval">
+                        <button type="button" data-chart-timeframe="1m" aria-pressed="false">1m</button>
+                        <button type="button" data-chart-timeframe="5m" class="is-active" aria-pressed="true">5m</button>
+                        <button type="button" data-chart-timeframe="15m" aria-pressed="false">15m</button>
+                        <button type="button" data-chart-timeframe="1h" aria-pressed="false">1h</button>
+                        <button type="button" data-chart-timeframe="4h" aria-pressed="false">4h</button>
+                        <button type="button" data-chart-timeframe="1d" aria-pressed="false">1D</button>
+                    </div>
+                    <div class="console-toolbar-actions">
+                        <div class="console-market-modes" role="group" aria-label="Market class">
+                            <button type="button" class="is-active" data-trade-market-mode="CRYPTO" onclick="switchTradingMarketMode('CRYPTO')">Crypto</button>
+                            <button type="button" data-trade-market-mode="FOREX" onclick="switchTradingMarketMode('FOREX')">Forex</button>
+                        </div>
+                        <span class="console-simulated-badge">SIMULATED</span>
+                    </div>
+                </div>
             <div class="trade-grid">
-                <div>
+                <div class="trade-chart-column">
                     <div class="card">
                         <div class="card-title chart-card-heading">
                             <div class="chart-heading-group">
                                 <span id="chart-pair-label" class="chart-pair-label">BTC/USD</span>
-                                <span id="market-hours-status" class="market-hours-status" aria-label="Crypto markets trade 24/7/365" title="Crypto markets trade continuously. Exchange or platform maintenance may temporarily affect access.">
-                                    <span class="market-hours-status-dot" aria-hidden="true"></span>
-                                    24/7 TRADING LIVE
-                                </span>
                             </div>
                             <div class="chart-controls" aria-label="Chart controls">
-                                <label class="chart-control-label" for="chart-timeframe">Interval</label>
-                                <select id="chart-timeframe" class="chart-control-select" aria-label="Chart timeframe">
+                                <label class="sr-only" for="chart-timeframe">Chart interval</label>
+                                <select id="chart-timeframe" class="chart-control-select sr-only" aria-label="Chart timeframe">
                                     <option value="1m">1m</option>
-                                    <option value="5m">5m</option>
+                                    <option value="5m" selected>5m</option>
                                     <option value="15m">15m</option>
                                     <option value="1h">1h</option>
                                     <option value="4h">4h</option>
@@ -209,8 +258,17 @@
                             </div>
                         </div>
                         <div id="chart-active-indicators" class="chart-active-indicators" aria-label="Active chart indicators"></div>
+                        <div class="chart-market-bar" aria-label="Selected market information">
+                            <div class="chart-market-stat"><span>Mid Price</span><strong id="chart-mid-price">—</strong></div>
+                            <div class="chart-market-stat"><span>Bid / Ask</span><strong id="chart-bid-ask">—</strong></div>
+                            <div class="chart-market-stat"><span>24h Change</span><strong id="chart-change-24h">—</strong></div>
+                            <div class="chart-market-stat"><span>24h High</span><strong id="chart-high-24h">—</strong></div>
+                            <div class="chart-market-stat"><span>24h Low</span><strong id="chart-low-24h">—</strong></div>
+                            <div class="chart-market-stat" title="24-hour quote volume in USDT."><span>24h Volume (USDT)</span><strong id="chart-volume-24h">—</strong></div>
+                        </div>
+                        <div class="chart-display-layout">
                         <div id="chart-drawing-toolbar" class="chart-drawing-toolbar" role="toolbar" aria-label="Chart drawing tools">
-                            <span class="chart-drawing-toolbar-label">Draw</span>
+                            <span class="chart-drawing-toolbar-label sr-only">Draw</span>
                             <button type="button" class="chart-drawing-tool is-active" data-chart-drawing-tool="select" aria-pressed="true" aria-label="Select and pan chart">Pointer</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-tool="trendline" aria-pressed="false" aria-label="Draw trendline">Trend</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-tool="horizontal" aria-pressed="false" aria-label="Draw horizontal price line">H-Line</button>
@@ -221,17 +279,10 @@
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-action="undo" aria-label="Undo last drawing">Undo</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-action="clear" aria-label="Clear drawings">Clear</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-action="live" aria-label="Scroll chart to live data">Live</button>
-                            <span id="chart-drawing-status" class="chart-drawing-status" role="status">Drag chart to pan; drag the price axis to scale. Drawings save in this browser.</span>
-                        </div>
-                        <div class="chart-market-bar" aria-label="Selected market information">
-                            <div class="chart-market-stat"><span>Mid Price</span><strong id="chart-mid-price">—</strong></div>
-                            <div class="chart-market-stat"><span>Bid / Ask</span><strong id="chart-bid-ask">—</strong></div>
-                            <div class="chart-market-stat"><span>24h Change</span><strong id="chart-change-24h">—</strong></div>
-                            <div class="chart-market-stat"><span>24h High</span><strong id="chart-high-24h">—</strong></div>
-                            <div class="chart-market-stat"><span>24h Low</span><strong id="chart-low-24h">—</strong></div>
-                            <div class="chart-market-stat" title="24-hour quote volume in USDT."><span>24h Volume (USDT)</span><strong id="chart-volume-24h">—</strong></div>
+                            <span id="chart-drawing-status" class="chart-drawing-status sr-only" role="status">Drag chart to pan; drag the price axis to scale. Drawings save in this browser.</span>
                         </div>
                         <div id="tradingview-widget-container"></div>
+                        </div>
                     </div>
 
                     <div class="card">
@@ -283,7 +334,14 @@
 
                 <div>
                     <div class="card order-card">
-                        <div class="card-title order-card-title">Order Execution</div>
+                        <div class="card-title order-card-title">
+                            <span>Order ticket</span>
+                            <span class="order-simulated-note">SIMULATED</span>
+                        </div>
+                        <div class="order-pane-tabs" role="tablist" aria-label="Order panel">
+                            <button type="button" role="tab" class="is-active" aria-selected="true">Order</button>
+                            <button type="button" role="tab" aria-selected="false" disabled title="Depth of market is not available from the current market feeds.">DOM</button>
+                        </div>
                         
                         <div class="form-group">
                             <label for="active-account-select">Select your account</label>
@@ -293,14 +351,20 @@
                         </div>
 
                         <div class="form-group">
-                            <label>Market Selection</label>
+                            <label for="order-symbol">Market selection</label>
                             <select id="order-symbol" onchange="onSymbolChanged(this.value)" disabled>
                                 <option>Loading markets…</option>
                             </select>
                         </div>
 
+                        <div class="order-quote-strip" aria-label="Live bid and ask">
+                            <div><span>Sell</span><strong id="order-sell-quote">—</strong></div>
+                            <span id="order-quote-spread" class="order-quote-spread">Spread —</span>
+                            <div><span>Buy</span><strong id="order-buy-quote">—</strong></div>
+                        </div>
+
                         <div class="form-group">
-                            <label>Execution Mode: <span id="leverage-label">1x Spot Mode</span></label>
+                            <label>Leverage <span id="leverage-label">1x Spot Mode</span></label>
                             <select id="order-leverage" onchange="updateLeverageDisplay(this.value)">
                                 <option value="1" selected>1x Spot / No Leverage</option>
                                 <option value="2">2x Leverage</option>
@@ -312,10 +376,11 @@
                         </div>
 
                         <div class="form-group">
-                            <span class="order-mode-label">Terminal Mode</span>
+                            <span class="order-mode-label">Order type</span>
                             <div class="order-mode-tabs" role="group" aria-label="Trade terminal mode">
-                                <button type="button" class="order-mode-tab is-active" data-order-type="MARKET" aria-pressed="true" onclick="updateOrderType('MARKET')">Market Positions</button>
-                                <button type="button" class="order-mode-tab" data-order-type="LIMIT" aria-pressed="false" onclick="updateOrderType('LIMIT')">Limit Orders</button>
+                                <button type="button" class="order-mode-tab is-active" data-order-type="MARKET" aria-pressed="true" onclick="updateOrderType('MARKET')">Market</button>
+                                <button type="button" class="order-mode-tab" data-order-type="LIMIT" aria-pressed="false" onclick="updateOrderType('LIMIT')">Limit</button>
+                                <button type="button" class="order-mode-tab" disabled title="Stop orders are not currently supported.">Stop</button>
                             </div>
                             <input type="hidden" id="order-type" value="MARKET">
                         </div>
@@ -341,6 +406,11 @@
                                 <button type="button" class="balance-shortcut" onclick="setOrderSizeFromBalance(50)" disabled>50%</button>
                                 <button type="button" class="balance-shortcut" onclick="setOrderSizeFromBalance(100)" disabled>100%</button>
                             </div>
+                            <div class="order-size-slider">
+                                <label class="sr-only" for="order-size-range">Set position size using account margin</label>
+                                <input id="order-size-range" type="range" min="0" max="100" step="1" value="0" aria-label="Set position size using account margin" oninput="setOrderSizeFromMarginPercent(this.value)" disabled>
+                                <div aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+                            </div>
                             <div id="order-metrics" class="order-metrics" aria-live="polite">
                                 <section class="order-metric order-metric-notional">
                                     <span>Position notional</span>
@@ -353,8 +423,13 @@
                                     <small>Estimate only</small>
                                 </section>
                             </div>
+                            <div id="forex-ticket-details" class="forex-ticket-details" hidden>
+                                <div><span>Position units</span><strong id="forex-position-units">—</strong></div>
+                                <div><span>Pip value</span><strong id="forex-pip-value">—</strong></div>
+                            </div>
                         </div>
 
+                        <div class="order-exits-heading"><strong>Exits</strong><span>Optional stop loss and take profit</span></div>
                         <div class="form-group order-protection-group">
                             <label class="order-protection-toggle" for="order-sl-tp-amount-mode">
                                 <input type="checkbox" id="order-sl-tp-amount-mode" onchange="toggleStopAmountMode(this.checked)">
@@ -378,6 +453,28 @@
                         <p id="trade-feedback" class="trade-feedback" role="status" aria-live="polite"></p>
                     </div>
                 </div>
+                <aside class="card market-watchlist" aria-labelledby="market-watchlist-title">
+                    <div class="market-watchlist-heading">
+                        <div>
+                            <span class="console-market-eyebrow">MARKETS</span>
+                            <h2 id="market-watchlist-title">Watchlist</h2>
+                        </div>
+                        <span id="market-watchlist-count" class="market-watchlist-count">—</span>
+                    </div>
+                    <div class="market-watchlist-filters" role="group" aria-label="Filter markets">
+                        <button type="button" class="is-active" data-watchlist-filter="ALL" aria-pressed="true">All</button>
+                        <button type="button" data-watchlist-filter="CRYPTO" aria-pressed="false">Crypto</button>
+                        <button type="button" data-watchlist-filter="FOREX" aria-pressed="false">Forex</button>
+                    </div>
+                    <div class="market-watchlist-columns" aria-hidden="true">
+                        <span>Symbol</span>
+                        <span>Last · Chg%</span>
+                    </div>
+                    <div id="market-watchlist-list" class="market-watchlist-list" aria-live="polite">
+                        <p class="market-watchlist-empty">Loading markets…</p>
+                    </div>
+                </aside>
+            </div>
             </div>
         </section>
 

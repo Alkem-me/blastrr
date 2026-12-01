@@ -88,7 +88,7 @@ test('a dollar stop that implies a non-positive trigger price is rejected', () =
 test('order terminal exposes and submits the dollar amount mode', () => {
   assert.match(appHtml, /id="order-sl-tp-amount-mode"/);
   assert.match(appHtml, /Use dollar P&amp;L for SL\/TP/);
-  assert.match(appJs, /sl_tp_mode: amountMode \? 'amount' : 'price'/);
+  assert.match(appJs, /sl_tp_mode: amountMode \? 'amount' : isForex \? 'pips' : 'price'/);
   assert.match(appJs, /sl_amount: amountMode \? sl : null/);
   assert.match(appJs, /tp_amount: amountMode \? tp : null/);
   assert.match(serverJs, /resolveStopTargetPrices\(\{/);

@@ -2498,3 +2498,603 @@
         @media (prefers-reduced-motion: reduce) {
             .battlepass-pack-graphic.is-opening { animation: none; transform: none; }
         }
+
+        body.trading-console-active {
+            min-width: 320px;
+            background: #050607;
+        }
+        body.trading-console-active > header { display: none !important; }
+        body.trading-console-active main {
+            width: 100%;
+            max-width: none;
+            min-height: 100dvh;
+            margin: 0;
+            padding: 0;
+        }
+        body.trading-console-active .market-price-ticker { display: none; }
+        #tradeView.active {
+            min-height: 100dvh;
+            background: #050607;
+            animation: none;
+        }
+        .trading-console-shell {
+            min-height: 100dvh;
+            color: #e7e8eb;
+            background: #050607;
+        }
+        .trading-console-toolbar {
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            min-height: 54px;
+            padding: 7px 14px;
+            border-bottom: 1px solid rgba(180, 190, 200, 0.13);
+            background: rgba(5, 6, 7, 0.97);
+            box-shadow: 0 7px 22px rgba(0, 0, 0, 0.32);
+        }
+        .console-navigation { position: relative; flex: 0 0 auto; }
+        .console-navigation > summary {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            min-height: 38px;
+            padding: 5px 10px 5px 6px;
+            border: 1px solid rgba(167, 139, 250, 0.24);
+            border-radius: 9px;
+            color: #f5f2fb;
+            font-size: 12px;
+            font-weight: 800;
+            letter-spacing: 0.045em;
+            list-style: none;
+            cursor: pointer;
+        }
+        .console-navigation > summary::-webkit-details-marker { display: none; }
+        .console-brand-mark {
+            width: 26px;
+            height: 26px;
+            border: 1px solid rgba(167, 139, 250, 0.4);
+            border-radius: 8px;
+            object-fit: cover;
+        }
+        .console-navigation-caret { color: #a9abb3; font-size: 15px; }
+        .console-navigation-menu {
+            position: absolute;
+            top: calc(100% + 8px);
+            left: 0;
+            z-index: 60;
+            display: grid;
+            min-width: 210px;
+            max-height: min(80vh, 560px);
+            padding: 6px;
+            overflow-y: auto;
+            border: 1px solid rgba(167, 139, 250, 0.22);
+            border-radius: 10px;
+            background: #0c0d10;
+            box-shadow: 0 18px 38px rgba(0, 0, 0, 0.55);
+        }
+        .console-navigation-menu button,
+        .console-navigation-menu a {
+            display: block;
+            min-height: 36px;
+            padding: 8px 10px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #c5c6cc;
+            font: inherit;
+            font-size: 12px;
+            text-align: left;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .console-navigation-menu span {
+            margin-top: 5px;
+            padding: 8px 10px 4px;
+            border-top: 1px solid rgba(180, 190, 200, 0.1);
+            color: #828791;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+        }
+        .console-navigation-menu button:hover,
+        .console-navigation-menu button:focus-visible,
+        .console-navigation-menu a:hover,
+        .console-navigation-menu a:focus-visible {
+            background: rgba(167, 139, 250, 0.12);
+            color: #eee8ff;
+            outline: none;
+        }
+        .console-navigation-menu button.active {
+            background: rgba(167, 139, 250, 0.16);
+            color: #eee8ff;
+        }
+        .console-market-context { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .console-market-eyebrow {
+            color: #828791;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.12em;
+        }
+        .console-market-context > strong {
+            overflow: hidden;
+            color: #f3f4f6;
+            font-size: 14px;
+            font-weight: 700;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .console-market-context .market-hours-status { padding: 4px 8px; font-size: 9px; }
+        .console-market-context .market-hours-status-dot { width: 6px; height: 6px; }
+        .console-toolbar-actions { display: flex; align-items: center; gap: 10px; }
+        .console-market-modes {
+            display: inline-flex;
+            gap: 3px;
+            padding: 3px;
+            border: 1px solid rgba(180, 190, 200, 0.12);
+            border-radius: 8px;
+            background: #101114;
+        }
+        .console-market-modes button {
+            min-height: 29px;
+            padding: 5px 11px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #a5a7ad;
+            font: inherit;
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .console-market-modes button.active,
+        .console-market-modes button.is-active {
+            background: rgba(167, 139, 250, 0.19);
+            color: #e7dcff;
+            box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.22);
+        }
+        .console-market-modes button:focus-visible,
+        .market-watchlist-filters button:focus-visible,
+        .market-watchlist-row:focus-visible {
+            outline: 2px solid #c4b5fd;
+            outline-offset: 2px;
+        }
+        .console-simulated-badge,
+        .order-simulated-note {
+            color: #76e4bc;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+        }
+        #tradeView .trade-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(360px, 430px) minmax(300px, 420px);
+            grid-template-areas: "chart ticket markets";
+            gap: 8px;
+            align-items: start;
+            padding: 8px;
+        }
+        #tradeView .trade-chart-column { grid-area: chart; min-width: 0; }
+        #tradeView .trade-grid > div:nth-child(2) { grid-area: ticket; min-width: 0; }
+        #tradeView .market-watchlist { grid-area: markets; min-width: 0; }
+        #tradeView .card {
+            margin-bottom: 8px;
+            padding: 12px;
+            border: 1px solid rgba(180, 190, 200, 0.12);
+            border-radius: 10px;
+            background: #090a0d;
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.23);
+        }
+        #tradeView .chart-card-heading { margin-bottom: 8px; }
+        #tradeView .chart-pair-label {
+            padding: 3px 7px;
+            border-color: rgba(167, 139, 250, 0.2);
+            border-radius: 6px;
+            background: rgba(139, 92, 246, 0.1);
+            color: #d7c6ff;
+        }
+        #tradeView .chart-market-bar {
+            gap: 0;
+            margin-bottom: 8px;
+            padding: 5px 0;
+            border-color: rgba(180, 190, 200, 0.1);
+            border-radius: 8px;
+            background: #08090b;
+        }
+        #tradeView .chart-market-stat { padding: 4px 8px; }
+        #tradeView .chart-market-stat > span { font-size: 9px; }
+        #tradeView .chart-market-stat > strong { font-size: 11px; }
+        #tradeView .chart-market-stat:first-child > strong { color: #f3efff; font-size: 13px; }
+        #tradeView .live-market-chart-host {
+            height: clamp(350px, calc(100dvh - 325px), 790px);
+            min-height: 350px;
+            border-radius: 7px;
+        }
+        #tradeView .order-card {
+            max-height: calc(100dvh - 70px);
+            overflow: auto;
+            border-color: rgba(167, 139, 250, 0.2);
+            background: #090a0d;
+            scrollbar-width: thin;
+        }
+        #tradeView .order-card-title {
+            position: sticky;
+            top: -12px;
+            z-index: 2;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin: -12px -12px 10px;
+            padding: 12px;
+            border-bottom: 1px solid rgba(180, 190, 200, 0.1);
+            background: #090a0d;
+            color: #f0eef7;
+            font-size: 14px;
+        }
+        #tradeView .order-card .form-group { margin-bottom: 10px; }
+        #tradeView .order-card .form-group label {
+            margin-bottom: 5px;
+            color: #a2a4ac;
+            font-size: 10px;
+            letter-spacing: 0.035em;
+            text-transform: none;
+        }
+        #tradeView .order-card .form-group input,
+        #tradeView .order-card .form-group select {
+            min-height: 36px;
+            padding: 7px 9px;
+            border-color: rgba(180, 190, 200, 0.18);
+            border-radius: 7px;
+            background: #08090b;
+            color: #e7e8eb;
+            font-size: 12px;
+        }
+        #tradeView .order-card .form-group input:focus-visible,
+        #tradeView .order-card .form-group select:focus-visible {
+            border-color: rgba(167, 139, 250, 0.58);
+            outline: 2px solid rgba(167, 139, 250, 0.18);
+            outline-offset: 1px;
+        }
+        #tradeView .order-mode-tabs {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 3px;
+            padding: 3px;
+            border-color: rgba(180, 190, 200, 0.11);
+            border-radius: 8px;
+            background: #101114;
+        }
+        #tradeView .order-mode-tab { min-height: 32px; border-radius: 6px; font-size: 10px; }
+        #tradeView .order-mode-tab.is-active {
+            border-color: rgba(167, 139, 250, 0.24);
+            background: rgba(167, 139, 250, 0.15);
+            color: #eee5ff;
+        }
+        #tradeView .order-mode-tab:disabled { color: #62656c; cursor: not-allowed; }
+        .order-pane-tabs {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 3px;
+            margin-bottom: 10px;
+            padding: 3px;
+            border-radius: 8px;
+            background: #111215;
+        }
+        .order-pane-tabs button {
+            min-height: 31px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #9b9da5;
+            font: inherit;
+            font-size: 11px;
+            font-weight: 650;
+        }
+        .order-pane-tabs button.is-active { background: #323338; color: #fff; }
+        .order-pane-tabs button:disabled { color: #676a71; cursor: not-allowed; }
+        .order-exits-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 3px 0 7px; }
+        .order-exits-heading strong { color: #e0e1e5; font-size: 11px; }
+        .order-exits-heading span { color: #777b83; font-size: 8px; }
+        .order-quote-strip {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            align-items: center;
+            gap: 7px;
+            margin: 4px 0 12px;
+            padding: 8px;
+            border: 1px solid rgba(180, 190, 200, 0.1);
+            border-radius: 8px;
+            background: #111215;
+        }
+        .order-quote-strip > div { display: grid; gap: 3px; min-width: 0; }
+        .order-quote-strip > div:last-child { text-align: right; }
+        .order-quote-strip > div > span { color: #8e929a; font-size: 9px; }
+        .order-quote-strip > div:first-child > strong { color: #f08e9b; }
+        .order-quote-strip > div:last-child > strong { color: #7bdcba; }
+        .order-quote-strip > div > strong { overflow: hidden; font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+        .order-quote-spread { color: #9699a1; font-size: 8px; white-space: nowrap; }
+        .forex-ticket-details {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 7px;
+            margin-top: 8px;
+            padding: 8px;
+            border: 1px solid rgba(104, 240, 192, 0.12);
+            border-radius: 7px;
+            background: rgba(16, 90, 72, 0.08);
+        }
+        .forex-ticket-details[hidden] { display: none; }
+        .forex-ticket-details > div { display: grid; gap: 4px; min-width: 0; }
+        .forex-ticket-details span { color: #9399a1; font-size: 9px; }
+        .forex-ticket-details strong { overflow: hidden; color: #d4eee4; font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+        #tradeView .order-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+        #tradeView .order-actions .btn-buy,
+        #tradeView .order-actions .btn-sell { min-height: 42px; margin: 0; padding: 8px; font-size: 11px; }
+        #tradeView .selected-account-balance { padding: 9px; border-radius: 8px; }
+        .market-watchlist {
+            position: sticky;
+            top: 62px;
+            display: flex;
+            max-height: calc(100dvh - 70px);
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .market-watchlist-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+        .market-watchlist-heading h2 { margin: 2px 0 0; color: #f1f1f4; font-size: 14px; font-weight: 700; }
+        .market-watchlist-count { color: #858992; font-size: 10px; font-variant-numeric: tabular-nums; }
+        .market-watchlist-filters {
+            display: flex;
+            gap: 4px;
+            margin-bottom: 8px;
+            padding: 3px;
+            border-radius: 7px;
+            background: #111215;
+        }
+        .market-watchlist-filters button {
+            flex: 1 1 0;
+            min-height: 28px;
+            padding: 4px 6px;
+            border: 0;
+            border-radius: 5px;
+            background: transparent;
+            color: #999ba3;
+            font: inherit;
+            font-size: 9px;
+            font-weight: 650;
+            cursor: pointer;
+        }
+        .market-watchlist-filters button.is-active {
+            background: rgba(167, 139, 250, 0.16);
+            color: #e4d8ff;
+        }
+        .market-watchlist-columns {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 3px 4px 6px;
+            color: #737780;
+            font-size: 8px;
+            font-weight: 650;
+        }
+        .market-watchlist-list { min-height: 80px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+        .market-watchlist-group { border-top: 1px solid rgba(180, 190, 200, 0.09); }
+        .market-watchlist-group > summary {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            min-height: 28px;
+            padding: 4px 5px;
+            background: #090a0d;
+            color: #8e929a;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            list-style: none;
+            text-transform: uppercase;
+            cursor: pointer;
+        }
+        .market-watchlist-group > summary::-webkit-details-marker { display: none; }
+        .market-watchlist-group > summary::before { content: "⌄"; margin-right: 7px; color: #777b83; font-size: 12px; }
+        .market-watchlist-group:not([open]) > summary::before { content: "›"; }
+        .market-watchlist-group > summary > small { margin-left: auto; color: #777b83; font-size: 9px; }
+        .market-watchlist-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            width: 100%;
+            min-height: 44px;
+            padding: 5px 4px;
+            border: 0;
+            border-bottom: 1px solid rgba(180, 190, 200, 0.06);
+            background: transparent;
+            color: #d9dade;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+        .market-watchlist-row:hover,
+        .market-watchlist-row.is-selected {
+            background: rgba(167, 139, 250, 0.1);
+        }
+        .market-watchlist-row.is-selected { box-shadow: inset 2px 0 #a78bfa; }
+        .market-watchlist-identity { display: flex; align-items: center; gap: 7px; min-width: 0; }
+        .market-watchlist-icon {
+            display: grid;
+            flex: 0 0 25px;
+            width: 25px;
+            height: 25px;
+            place-items: center;
+            border-radius: 50%;
+            background: rgba(167, 139, 250, 0.16);
+            color: #d9c9ff;
+            font-size: 9px;
+            font-weight: 800;
+        }
+        .market-watchlist-icon.is-forex { background: rgba(104, 240, 192, 0.12); color: #a4ead2; }
+        .market-watchlist-name { display: grid; min-width: 0; gap: 2px; }
+        .market-watchlist-name strong { overflow: hidden; color: #dedfe3; font-size: 10px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+        .market-watchlist-name small { color: #82868f; font-size: 8px; }
+        .market-watchlist-values { display: grid; flex: 0 0 auto; gap: 3px; justify-items: end; }
+        .market-watchlist-price { color: #d9dade; font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .market-watchlist-change { color: #888c94; font-size: 8px; font-variant-numeric: tabular-nums; }
+        .market-watchlist-change.is-positive { color: #65d8ae; }
+        .market-watchlist-change.is-negative { color: #ef8191; }
+        .market-watchlist-empty { margin: 0; padding: 16px 8px; color: #8a8e97; font-size: 11px; text-align: center; }
+        .console-chart-intervals {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            padding: 3px;
+            border-left: 1px solid rgba(180, 190, 200, 0.12);
+            border-right: 1px solid rgba(180, 190, 200, 0.12);
+        }
+        .console-chart-intervals button {
+            min-width: 32px;
+            min-height: 31px;
+            padding: 5px 6px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #a6a8af;
+            font: inherit;
+            font-size: 11px;
+            cursor: pointer;
+        }
+        .console-chart-intervals button.is-active {
+            background: #292a2e;
+            color: #fff;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+        }
+        .console-chart-intervals button:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 1px; }
+        .chart-display-layout {
+            display: grid;
+            grid-template-columns: 36px minmax(0, 1fr);
+            align-items: stretch;
+            gap: 6px;
+            min-width: 0;
+        }
+        #tradeView .chart-drawing-toolbar {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            margin: 0;
+            padding: 4px 2px;
+            overflow: visible;
+            border: 0;
+            border-right: 1px solid rgba(180, 190, 200, 0.1);
+            border-radius: 0;
+            background: transparent;
+        }
+        #tradeView .chart-drawing-tool {
+            display: grid;
+            flex: 0 0 30px;
+            width: 30px;
+            min-height: 30px;
+            padding: 0;
+            place-items: center;
+            border-color: transparent;
+            border-radius: 6px;
+            background: transparent;
+            color: transparent;
+            font-size: 0;
+        }
+        #tradeView .chart-drawing-tool::before {
+            color: #c1c3c9;
+            font-size: 17px;
+            line-height: 1;
+        }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="select"]::before { content: "+"; font-size: 23px; font-weight: 300; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="trendline"]::before { content: "╱"; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="horizontal"]::before { content: "—"; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="vertical"]::before { content: "│"; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="rectangle"]::before { content: "□"; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="measure"]::before { content: "↗"; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-tool="fib"]::before { content: "F"; font-size: 13px; font-weight: 750; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-action="undo"]::before { content: "↶"; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-action="clear"]::before { content: "×"; font-size: 20px; }
+        #tradeView .chart-drawing-tool[data-chart-drawing-action="live"]::before { content: "●"; font-size: 12px; }
+        #tradeView .chart-drawing-tool:hover,
+        #tradeView .chart-drawing-tool:focus-visible { border-color: rgba(167, 139, 250, 0.28); background: rgba(167, 139, 250, 0.09); }
+        #tradeView .chart-drawing-tool.is-active {
+            border-color: rgba(167, 139, 250, 0.32);
+            background: rgba(167, 139, 250, 0.17);
+        }
+        #tradeView .chart-drawing-tool.is-active::before { color: #e8ddff; }
+        #tradeView #tradingview-widget-container { min-width: 0; overflow: hidden; }
+        .order-size-slider { margin: 9px 3px 4px; }
+        .order-size-slider input {
+            display: block;
+            width: 100%;
+            height: 14px;
+            margin: 0;
+            accent-color: #a78bfa;
+            cursor: pointer;
+        }
+        .order-size-slider input:disabled { cursor: not-allowed; opacity: 0.45; }
+        .order-size-slider > div { display: flex; justify-content: space-between; color: #858992; font-size: 8px; }
+        #tradeView .order-actions {
+            position: sticky;
+            bottom: -12px;
+            z-index: 3;
+            padding: 8px 0 0;
+            background: #090a0d;
+        }
+        #tradeView .order-actions .btn-buy { border-color: rgba(114, 240, 195, 0.7); }
+        #tradeView .order-actions .btn-sell { border-color: rgba(255, 99, 142, 0.58); }
+        @media (max-width: 1320px) {
+            #tradeView .trade-grid {
+                grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
+                grid-template-areas: "chart ticket" "chart markets";
+            }
+            .market-watchlist { position: static; max-height: 460px; }
+        }
+        @media (max-width: 900px) {
+            #tradeView .trade-grid {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-areas: "chart" "ticket" "markets";
+            }
+            #tradeView .order-card { max-height: none; overflow: visible; }
+            #tradeView .order-card-title { position: static; margin: -12px -12px 10px; }
+            .market-watchlist { max-height: 520px; }
+            #tradeView .live-market-chart-host { height: clamp(340px, 64vh, 680px); }
+        }
+        @media (max-width: 600px) {
+            .trading-console-toolbar { flex-wrap: wrap; gap: 7px; min-height: 0; padding: 7px 9px; }
+            .console-navigation { order: 0; }
+            .console-navigation > summary { min-height: 34px; padding-right: 7px; font-size: 10px; }
+            .console-brand-mark { width: 23px; height: 23px; }
+            .console-market-context { order: 1; flex: 1 1 calc(100% - 130px); gap: 6px; }
+            .console-market-context > strong { font-size: 11px; }
+            .console-market-context .market-hours-status { display: none; }
+            .console-toolbar-actions { order: 2; margin-left: auto; }
+            .console-chart-intervals { order: 3; flex: 1 1 100%; justify-content: center; border: 0; border-top: 1px solid rgba(180, 190, 200, 0.1); }
+            .console-simulated-badge { display: none; }
+            #tradeView .trade-grid { gap: 5px; padding: 5px; }
+            #tradeView .card { padding: 10px; border-radius: 8px; }
+            #tradeView .live-market-chart-host { height: clamp(320px, 58vh, 560px); min-height: 320px; }
+            #tradeView .chart-card-heading { align-items: flex-start; flex-direction: column; }
+            #tradeView .chart-controls { justify-content: flex-start; width: 100%; }
+            #tradeView .chart-control-label { display: none; }
+            #tradeView #chart-indicator-select { width: 132px; }
+            #tradeView .chart-market-bar { grid-template-columns: repeat(3, minmax(90px, 1fr)); overflow-x: auto; }
+            #tradeView .chart-market-stat { padding: 4px 6px; }
+            #tradeView .order-actions .btn-buy,
+            #tradeView .order-actions .btn-sell { min-height: 40px; }
+            .chart-display-layout { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+            #tradeView .chart-drawing-toolbar {
+                flex-direction: row;
+                justify-content: flex-start;
+                padding: 3px;
+                overflow-x: auto;
+                border-right: 0;
+                border-bottom: 1px solid rgba(180, 190, 200, 0.1);
+            }
+        }
