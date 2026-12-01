@@ -12,11 +12,10 @@
 
     function formatTradeOverlayPriceLabel(price, market, locale) {
         const pipSize = Number(market?.pip_size);
-        const options = market?.asset_class === 'FOREX' && Number.isFinite(pipSize) && pipSize > 0
+        const isForex = market?.asset_class === 'FOREX';
+        const options = isForex && Number.isFinite(pipSize) && pipSize > 0
             ? { maximumFractionDigits: Math.min(8, Math.ceil(-Math.log10(pipSize)) + 1) }
-            : market?.asset_class === 'CRYPTO'
-                ? { maximumSignificantDigits: 7 }
-                : { maximumFractionDigits: 8 };
+            : { maximumSignificantDigits: 7 };
         return Number(price).toLocaleString(locale, options);
     }
 
