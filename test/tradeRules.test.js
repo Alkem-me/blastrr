@@ -41,6 +41,28 @@ test('dollar SL/TP amounts resolve to execution-price triggers for short positio
   assert.deepEqual(levels, { sl: 125, tp: 50 });
 });
 
+test('screenshot short trade levels represent equal $500 exits and the shown live P&L', () => {
+  const entry = 61231.99;
+  const stop = 61280.8941;
+  const target = 61183.0859;
+  const current = 61227.09;
+  const units = 500 / (stop - entry);
+  const levels = resolveStopTargetPrices({
+    executionPrice: entry,
+    units,
+    side: 'SELL',
+    mode: 'amount',
+    slAmount: 500,
+    tpAmount: 500
+  });
+
+  assert.ok(Math.abs(levels.sl - stop) < 1e-8);
+  assert.ok(Math.abs(levels.tp - target) < 1e-8);
+  assert.equal(Number(((entry - current) * units).toFixed(2)), 50.1);
+  assert.equal(getTriggeredExitPrice({ price: current, side: 'SELL', ...levels }), null);
+  assert.equal(getTriggeredExitPrice({ price: target - 0.01, side: 'SELL', ...levels }), levels.tp);
+});
+
 test('amount-based exits use their trigger price instead of a later overshooting quote', () => {
   assert.equal(getTriggeredExitPrice({ price: 140, side: 'BUY', sl: 75, tp: 150 }), null);
   assert.equal(getTriggeredExitPrice({ price: 190, side: 'BUY', sl: 75, tp: 150 }), 150);
