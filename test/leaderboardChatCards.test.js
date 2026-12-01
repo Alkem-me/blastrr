@@ -10,10 +10,14 @@ const appCss = fs.readFileSync('public/css/app.css', 'utf8');
 const chatJs = fs.readFileSync('public/js/chat.js', 'utf8');
 const chatCss = fs.readFileSync('public/css/chat.css', 'utf8');
 
-test('leaderboards exclude hidden users and users without a positive active-account balance', () => {
+test('leaderboards honor opt-outs, require positive combined active balance for P&L, and never return negative metrics', () => {
   const leaderboardRoute = serverJs.slice(serverJs.indexOf("app.get('/api/leaderboard'"), serverJs.indexOf("app.get('/api/maintenance/status'"));
+  const payoutsQuery = leaderboardRoute.slice(leaderboardRoute.indexOf("mode === 'PAYOUTS'"));
   assert.equal((leaderboardRoute.match(/COALESCE\(u\.leaderboard_hidden, 0\) = 0/g) || []).length, 3);
-  assert.equal((leaderboardRoute.match(/positive_account\.status = 'ACTIVE' AND COALESCE\(positive_account\.current_balance, 0\) > 0/g) || []).length, 3);
+  assert.equal((leaderboardRoute.match(/SELECT SUM\(COALESCE\(positive_account\.current_balance, 0\)\)/g) || []).length, 2);
+  assert.equal((leaderboardRoute.match(/HAVING SUM\(t\.pnl\) >= 0/g) || []).length, 2);
+  assert.match(payoutsQuery, /HAVING SUM\(w\.amount\) >= 0/);
+  assert.doesNotMatch(payoutsQuery, /positive_account|JOIN accounts/);
   assert.match(databaseJs, /\['leaderboard_hidden', 'INTEGER NOT NULL DEFAULT 0'\]/);
   assert.match(serverJs, /app\.post\('\/api\/user\/leaderboard-preference', sensitiveLimiter, requireWalletSession/);
   assert.match(serverJs, /UPDATE users SET leaderboard_hidden = \? WHERE LOWER\(wallet_address\) = LOWER\(\?\)/);
