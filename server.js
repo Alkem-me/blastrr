@@ -3926,9 +3926,12 @@ app.get('/api/leaderboard', (req, res) => {
       JOIN trades t ON a.id = t.account_id
       WHERE t.status = 'CLOSED' AND u.username IS NOT NULL AND COALESCE(u.leaderboard_hidden, 0) = 0
         AND strftime('%Y-%m-%d', t.closed_at) = strftime('%Y-%m-%d', 'now')
-        AND EXISTS (SELECT 1 FROM accounts positive_account WHERE LOWER(positive_account.wallet_address) = LOWER(u.wallet_address)
-                    AND positive_account.status = 'ACTIVE' AND COALESCE(positive_account.current_balance, 0) > 0)
+        AND COALESCE((SELECT SUM(COALESCE(positive_account.current_balance, 0))
+                      FROM accounts positive_account
+                      WHERE LOWER(positive_account.wallet_address) = LOWER(u.wallet_address)
+                        AND positive_account.status = 'ACTIVE'), 0) > 0
       GROUP BY u.wallet_address
+      HAVING SUM(t.pnl) >= 0
       ORDER BY metric_value DESC
       LIMIT ${limit};
     `;
@@ -3943,9 +3946,12 @@ app.get('/api/leaderboard', (req, res) => {
       JOIN trades t ON a.id = t.account_id
       WHERE t.status = 'CLOSED' AND u.username IS NOT NULL AND COALESCE(u.leaderboard_hidden, 0) = 0
         AND strftime('%Y-%m', t.closed_at) = strftime('%Y-%m', 'now')
-        AND EXISTS (SELECT 1 FROM accounts positive_account WHERE LOWER(positive_account.wallet_address) = LOWER(u.wallet_address)
-                    AND positive_account.status = 'ACTIVE' AND COALESCE(positive_account.current_balance, 0) > 0)
+        AND COALESCE((SELECT SUM(COALESCE(positive_account.current_balance, 0))
+                      FROM accounts positive_account
+                      WHERE LOWER(positive_account.wallet_address) = LOWER(u.wallet_address)
+                        AND positive_account.status = 'ACTIVE'), 0) > 0
       GROUP BY u.wallet_address
+      HAVING SUM(t.pnl) >= 0
       ORDER BY metric_value DESC
       LIMIT ${limit};
     `;
@@ -3962,9 +3968,8 @@ app.get('/api/leaderboard', (req, res) => {
         SELECT wallet_address, amount FROM referral_withdrawals WHERE status = 'PAID'
       ) w ON LOWER(u.wallet_address) = LOWER(w.wallet_address)
       WHERE u.username IS NOT NULL AND COALESCE(u.leaderboard_hidden, 0) = 0
-        AND EXISTS (SELECT 1 FROM accounts positive_account WHERE LOWER(positive_account.wallet_address) = LOWER(u.wallet_address)
-                    AND positive_account.status = 'ACTIVE' AND COALESCE(positive_account.current_balance, 0) > 0)
       GROUP BY u.wallet_address
+      HAVING SUM(w.amount) >= 0
       ORDER BY metric_value DESC
       LIMIT ${limit};
     `;
