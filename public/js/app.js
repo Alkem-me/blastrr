@@ -827,10 +827,10 @@ let connectedWallet = null;
                 const spreadSize = ask - bid;
                 const pipSize = Number(market.pip_size);
                 spread.textContent = market.asset_class === 'FOREX' && Number.isFinite(pipSize) && pipSize > 0
-                    ? `Spread ${(spreadSize / pipSize).toFixed(1)} pips`
-                    : `Spread ${spreadSize.toLocaleString(undefined, { maximumSignificantDigits: 5 })}`;
+                    ? `${(spreadSize / pipSize).toFixed(1)} pips`
+                    : spreadSize.toLocaleString(undefined, { maximumSignificantDigits: 5 });
             } else {
-                spread.textContent = 'Spread —';
+                spread.textContent = '—';
             }
         }
 

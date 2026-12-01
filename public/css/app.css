@@ -2760,14 +2760,22 @@
             outline-offset: 1px;
         }
         #tradeView .order-mode-tabs {
-            grid-template-columns: repeat(3, minmax(0, 1fr));
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 3px;
             padding: 3px;
             border-color: rgba(180, 190, 200, 0.11);
             border-radius: 8px;
             background: #101114;
         }
-        #tradeView .order-mode-tab { min-height: 32px; border-radius: 6px; font-size: 10px; }
+        #tradeView .order-mode-tab {
+            min-width: 0;
+            min-height: 32px;
+            padding-right: 3px;
+            padding-left: 3px;
+            border-radius: 6px;
+            font-size: 10px;
+            white-space: nowrap;
+        }
         #tradeView .order-mode-tab.is-active {
             border-color: rgba(167, 139, 250, 0.24);
             background: rgba(167, 139, 250, 0.15);
@@ -2795,27 +2803,53 @@
         }
         .order-pane-tabs button.is-active { background: #323338; color: #fff; }
         .order-pane-tabs button:disabled { color: #676a71; cursor: not-allowed; }
-        .order-exits-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 3px 0 7px; }
-        .order-exits-heading strong { color: #e0e1e5; font-size: 11px; }
-        .order-exits-heading span { color: #777b83; font-size: 8px; }
+        .order-exits-heading { display: grid; justify-items: start; gap: 2px; margin: 8px 0 9px; }
+        .order-exits-heading strong { color: #e0e1e5; font-size: 12px; line-height: 1.2; }
+        .order-exits-heading span { color: #92959e; font-size: 9px; line-height: 1.35; }
         .order-quote-strip {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr) minmax(0, 1fr);
             align-items: center;
-            gap: 7px;
+            gap: 6px;
             margin: 4px 0 12px;
-            padding: 8px;
-            border: 1px solid rgba(180, 190, 200, 0.1);
-            border-radius: 8px;
-            background: #111215;
+            padding: 0;
         }
-        .order-quote-strip > div { display: grid; gap: 3px; min-width: 0; }
-        .order-quote-strip > div:last-child { text-align: right; }
-        .order-quote-strip > div > span { color: #8e929a; font-size: 9px; }
-        .order-quote-strip > div:first-child > strong { color: #f08e9b; }
-        .order-quote-strip > div:last-child > strong { color: #7bdcba; }
-        .order-quote-strip > div > strong { overflow: hidden; font-size: 12px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-        .order-quote-spread { color: #9699a1; font-size: 8px; white-space: nowrap; }
+        .order-quote-cell {
+            display: grid;
+            min-width: 0;
+            min-height: 53px;
+            align-content: center;
+            gap: 4px;
+            padding: 7px 8px;
+            border: 1px solid rgba(180, 190, 200, 0.13);
+            border-radius: 8px;
+            background: #0c0d10;
+        }
+        .order-quote-cell > span {
+            overflow: hidden;
+            color: #9699a1;
+            font-size: 8px;
+            font-weight: 750;
+            letter-spacing: 0.055em;
+            text-overflow: ellipsis;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .order-quote-cell > strong {
+            overflow: hidden;
+            color: #e7e8eb;
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+            line-height: 1.2;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .order-quote-sell { border-color: rgba(255, 99, 142, 0.2); background: rgba(80, 25, 39, 0.2); }
+        .order-quote-sell > strong { color: #ff9aaf; }
+        .order-quote-middle { align-items: center; text-align: center; }
+        .order-quote-middle > strong { color: #d3d4d8; font-size: 10px; }
+        .order-quote-buy { border-color: rgba(104, 240, 192, 0.2); background: rgba(16, 90, 72, 0.14); text-align: right; }
+        .order-quote-buy > strong { color: #7bdcba; }
         .forex-ticket-details {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3039,7 +3073,14 @@
             cursor: pointer;
         }
         .order-size-slider input:disabled { cursor: not-allowed; opacity: 0.45; }
-        .order-size-slider > div { display: flex; justify-content: space-between; color: #858992; font-size: 8px; }
+        .order-size-slider > div {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            color: #858992;
+            font-size: 8px;
+            line-height: 1.2;
+        }
+        .order-size-slider > div > span { text-align: center; white-space: nowrap; }
         #tradeView .order-actions {
             position: sticky;
             bottom: -12px;
@@ -3062,6 +3103,7 @@
                 grid-template-areas: "chart" "ticket" "markets";
             }
             #tradeView .order-card { max-height: none; overflow: visible; }
+            #tradeView .order-actions { grid-template-columns: minmax(0, 1fr); }
             #tradeView .order-card-title { position: static; margin: -12px -12px 10px; }
             .market-watchlist { max-height: 520px; }
             #tradeView .live-market-chart-host { height: clamp(340px, 64vh, 680px); }
@@ -3086,6 +3128,12 @@
             #tradeView #chart-indicator-select { width: 132px; }
             #tradeView .chart-market-bar { grid-template-columns: repeat(3, minmax(90px, 1fr)); overflow-x: auto; }
             #tradeView .chart-market-stat { padding: 4px 6px; }
+            #tradeView .order-quote-strip { gap: 4px; }
+            #tradeView .order-quote-cell { min-height: 49px; padding: 6px; }
+            #tradeView .order-quote-cell > strong { font-size: 10px; }
+            #tradeView .order-quote-middle > strong { font-size: 9px; }
+            #tradeView .order-mode-tabs { gap: 2px; }
+            #tradeView .order-mode-tab { font-size: 9px; }
             #tradeView .order-actions .btn-buy,
             #tradeView .order-actions .btn-sell { min-height: 40px; }
             .chart-display-layout { grid-template-columns: minmax(0, 1fr); gap: 4px; }

@@ -216,6 +216,9 @@ test('trading terminal keeps market status and chart controls on one line withou
 });
 
 test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
+  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261201-order-ticket"/);
+  assert.match(appHtml, /<body class="auth-locked trading-console-active">/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261201-order-ticket"/);
   assert.match(appHtml, /class="console-navigation"/);
   assert.match(appHtml, /switchDashboardSection\('withdrawals'\)/);
   assert.match(appHtml, /switchDashboardSection\('payments'\)/);
@@ -235,6 +238,31 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.match(appJs, /const pipValue = units \* pipSize \* quoteToUsd/);
   assert.match(appCss, /grid-template-columns: minmax\(0, 1fr\) minmax\(360px, 430px\) minmax\(300px, 420px\)/);
   assert.match(appCss, /@media \(max-width: 900px\)/);
+});
+
+test('order entry keeps quotes, sizing, and exit controls separated at narrow widths', () => {
+  const quoteStart = appHtml.indexOf('<div class="order-quote-strip"');
+  const quoteStrip = appHtml.slice(quoteStart, appHtml.indexOf('<div class="form-group">', quoteStart));
+  assert.match(quoteStrip, /class="order-quote-cell order-quote-sell"/);
+  assert.match(quoteStrip, /class="order-quote-cell order-quote-middle"/);
+  assert.match(quoteStrip, /class="order-quote-cell order-quote-buy"/);
+  assert.match(quoteStrip, /id="order-sell-quote"/);
+  assert.match(quoteStrip, /id="order-quote-spread"/);
+  assert.match(quoteStrip, /id="order-buy-quote"/);
+  const orderTypeStart = appHtml.indexOf('<div class="order-mode-tabs"', quoteStart);
+  const orderTypeEnd = appHtml.indexOf('<input type="hidden" id="order-type"', orderTypeStart);
+  const orderTypeControls = appHtml.slice(orderTypeStart, orderTypeEnd);
+  assert.match(orderTypeControls, /data-order-type="MARKET"/);
+  assert.match(orderTypeControls, /data-order-type="LIMIT"/);
+  assert.doesNotMatch(orderTypeControls, /Stop|data-order-type="STOP"/);
+  assert.match(appCss, /\.order-quote-cell\s*\{[^}]*border:[^}]*border-radius:/);
+  assert.match(appCss, /#tradeView \.order-mode-tabs\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(appCss, /\.order-size-slider > div\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(appCss, /\.order-size-slider > div > span\s*\{[^}]*white-space:\s*nowrap/);
+  assert.match(appCss, /\.order-exits-heading\s*\{[^}]*display:\s*grid[^}]*gap:\s*2px/);
+  assert.match(appCss, /@media \(max-width: 900px\)[\s\S]*?#tradeView \.order-actions \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(appCss, /@media \(max-width: 600px\)[\s\S]*?#tradeView \.order-mode-tab \{ font-size: 9px; \}/);
+  assert.match(appJs, /spread\.textContent = market\.asset_class === 'FOREX'[\s\S]*?: spreadSize\.toLocaleString/);
 });
 
 test('trading terminal refresh keeps market data and order controls visually distinct', () => {

@@ -7,9 +7,9 @@
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="/css/app.css?v=20261120-account-dashboard">
+    <link rel="stylesheet" href="/css/app.css?v=20261201-order-ticket">
 </head>
-<body class="auth-locked">
+<body class="auth-locked trading-console-active">
     <section id="wallet-login-gate" class="wallet-login-gate" aria-labelledby="wallet-login-title">
         <img src="/favicon.png" alt="" class="wallet-login-logo">
         <p class="wallet-login-eyebrow">BLASTRR ACCOUNT ACCESS</p>
@@ -358,9 +358,18 @@
                         </div>
 
                         <div class="order-quote-strip" aria-label="Live bid and ask">
-                            <div><span>Sell</span><strong id="order-sell-quote">—</strong></div>
-                            <span id="order-quote-spread" class="order-quote-spread">Spread —</span>
-                            <div><span>Buy</span><strong id="order-buy-quote">—</strong></div>
+                            <div class="order-quote-cell order-quote-sell">
+                                <span>Sell / Bid</span>
+                                <strong id="order-sell-quote">—</strong>
+                            </div>
+                            <div class="order-quote-cell order-quote-middle">
+                                <span>Spread</span>
+                                <strong id="order-quote-spread">—</strong>
+                            </div>
+                            <div class="order-quote-cell order-quote-buy">
+                                <span>Buy / Ask</span>
+                                <strong id="order-buy-quote">—</strong>
+                            </div>
                         </div>
 
                         <div class="form-group">
@@ -380,7 +389,6 @@
                             <div class="order-mode-tabs" role="group" aria-label="Trade terminal mode">
                                 <button type="button" class="order-mode-tab is-active" data-order-type="MARKET" aria-pressed="true" onclick="updateOrderType('MARKET')">Market</button>
                                 <button type="button" class="order-mode-tab" data-order-type="LIMIT" aria-pressed="false" onclick="updateOrderType('LIMIT')">Limit</button>
-                                <button type="button" class="order-mode-tab" disabled title="Stop orders are not currently supported.">Stop</button>
                             </div>
                             <input type="hidden" id="order-type" value="MARKET">
                         </div>
@@ -1502,6 +1510,6 @@
     <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
     <script src="/js/chartIndicators.js?v=20261115-multi-account-checkout" defer></script>
     <script src="https://unpkg.com/@solana/web3.js@1.98.4/lib/index.iife.min.js" defer></script>
-    <script src="/js/app.js?v=20261120-account-dashboard" defer></script>
+    <script src="/js/app.js?v=20261201-order-ticket" defer></script>
 </body>
 </html>
