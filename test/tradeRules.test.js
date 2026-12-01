@@ -1,7 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { getTriggeredExitPrice, resolveStopTargetPrices } = require('../tradeRules');
+const {
+  calculateCryptoMargin,
+  calculateFifoNettingSettlement,
+  getTriggeredExitPrice,
+  mergeTradeUpdateValues,
+  planFifoNetting,
+  resolveStopTargetPrices,
+  summarizeOpenPositions
+} = require('../tradeRules');
 const serverJs = fs.readFileSync('server.js', 'utf8');
 const appHtml = fs.readFileSync('public/app.html', 'utf8');
 const appJs = fs.readFileSync('public/js/app.js', 'utf8');
@@ -43,7 +51,7 @@ test('amount-based exits use their trigger price instead of a later overshooting
   assert.match(serverJs, /SELECT t\.id, t\.symbol, t\.side, t\.sl, t\.tp, t\.sl_tp_mode, a\.wallet_address/);
   assert.match(serverJs, /trade\.sl_tp_mode === 'amount' \? exitPrice : null/);
   assert.match(serverJs, /const overridePrice = Number\(options\.exitPrice\)/);
-  assert.match(serverJs, /Number\.isFinite\(overridePrice\) && overridePrice > 0\s+\? Promise\.resolve\(overridePrice\)/);
+  assert.match(serverJs, /Number\.isFinite\(overridePrice\) && overridePrice > 0\s+\? Promise\.resolve\(\{ value: overridePrice \}\)/);
   assert.match(serverJs, /\}, \{ exitPrice: trade\.exitPrice \}\);/);
 });
 
@@ -57,7 +65,7 @@ test('amount mode supports optional individual stop and target values', () => {
   }), { sl: null, tp: 150 });
 });
 
-test('price mode preserves explicit trigger prices and validates their direction', () => {
+test('price mode preserves explicit positive trigger prices on either side of entry', () => {
   assert.deepEqual(resolveStopTargetPrices({
     executionPrice: 100,
     units: 20,
@@ -66,13 +74,13 @@ test('price mode preserves explicit trigger prices and validates their direction
     sl: 90,
     tp: 120
   }), { sl: 90, tp: 120 });
-  assert.throws(() => resolveStopTargetPrices({
+  assert.deepEqual(resolveStopTargetPrices({
     executionPrice: 100,
     units: 20,
     side: 'BUY',
     mode: 'price',
     sl: 110
-  }), /trigger price is invalid/);
+  }), { sl: 110, tp: null });
 });
 
 test('a dollar stop that implies a non-positive trigger price is rejected', () => {
@@ -82,13 +90,137 @@ test('a dollar stop that implies a non-positive trigger price is rejected', () =
     side: 'BUY',
     mode: 'amount',
     slAmount: 1000
-  }), /too large for this position/);
+  }), /positive, finite trigger prices/);
+});
+
+test('limit-fill dollar exits are recalculated using the actual fill and fixed units', () => {
+  const fillPrice = 105;
+  const units = 20;
+  const levels = resolveStopTargetPrices({
+    executionPrice: fillPrice,
+    units,
+    side: 'BUY',
+    mode: 'amount',
+    slAmount: 500,
+    tpAmount: 1000
+  });
+
+  assert.equal((levels.sl - fillPrice) * units, -500);
+  assert.equal((levels.tp - fillPrice) * units, 1000);
+  const insert = serverJs.slice(serverJs.indexOf('INSERT INTO trades'), serverJs.indexOf('insertErr =>', serverJs.indexOf('INSERT INTO trades')));
+  assert.match(insert, /sl_tp_mode, sl_amount, tp_amount/);
+  assert.match(insert, /order\.sl_tp_mode === 'amount' \? order\.sl_amount : null/);
+  const fill = serverJs.slice(serverJs.indexOf('function settlePendingLimitOrder'), serverJs.indexOf('function checkPendingLimitOrders'));
+  assert.match(fill, /mode: 'amount'/);
+  assert.match(fill, /UPDATE trades SET status = 'OPEN', entry_price = \?, size_usd = \?, units = \?, sl = \?, tp = \?/);
+});
+
+test('crypto limit fills keep units and adjust margin to preserve configured leverage', () => {
+  const units = 20;
+  assert.equal(calculateCryptoMargin(units, 100, 5), 400);
+  assert.equal(calculateCryptoMargin(units, 105, 5), 420);
+  assert.throws(() => calculateCryptoMargin(units, 0, 5), /fill price/);
+});
+
+test('open fill rows aggregate to a unit-weighted position summary', () => {
+  const [position] = summarizeOpenPositions([
+    { id: 'one', account_id: 'a', symbol: 'BTC/USDT', market_type: 'CRYPTO', side: 'BUY', status: 'OPEN', units: 2, entry_price: 100, size_usd: 20 },
+    { id: 'two', account_id: 'a', symbol: 'BTC/USDT', market_type: 'CRYPTO', side: 'BUY', status: 'OPEN', units: 6, entry_price: 120, size_usd: 60 },
+    { id: 'pending', account_id: 'a', symbol: 'BTC/USDT', market_type: 'CRYPTO', side: 'BUY', status: 'PENDING', units: 100, entry_price: 80, size_usd: 100 }
+  ]);
+  assert.equal(position.units, 8);
+  assert.equal(position.margin_used, 80);
+  assert.equal(position.entry_price, 115);
+  assert.deepEqual(position.trade_ids, ['one', 'two']);
+});
+
+test('opposing fills consume open lots FIFO and leave any reversal remainder', () => {
+  const plan = planFifoNetting(7, [
+    { id: 'newer', status: 'OPEN', created_at: '2026-01-02', units: 4 },
+    { id: 'oldest', status: 'OPEN', created_at: '2026-01-01', units: 3 },
+    { id: 'closed', status: 'CLOSED', created_at: '2025-12-31', units: 99 }
+  ]);
+  assert.deepEqual(plan, {
+    requested_units: 7,
+    matched_units: 7,
+    remaining_units: 0,
+    allocations: [
+      { trade_id: 'oldest', units: 3, open_units: 3 },
+      { trade_id: 'newer', units: 4, open_units: 4 }
+    ]
+  });
+  assert.deepEqual(planFifoNetting(9, [{ id: 'oldest', status: 'OPEN', created_at: '2026-01-01', units: 3 }]), {
+    requested_units: 9,
+    matched_units: 3,
+    remaining_units: 6,
+    allocations: [{ trade_id: 'oldest', units: 3, open_units: 3 }]
+  });
+});
+
+test('FIFO settlement returns proportional margin and realizes PnL for matched fill units', () => {
+  const settlement = calculateFifoNettingSettlement({
+    incomingUnits: 3,
+    incomingMargin: 60,
+    executionPrice: 110,
+    opposingFills: [{
+      id: 'long-lot',
+      status: 'OPEN',
+      created_at: '2026-01-01',
+      side: 'BUY',
+      entry_price: 100,
+      units: 2,
+      size_usd: 40
+    }],
+    calculatePnl: (fill, price) => (price - fill.entry_price) * fill.units
+  });
+  assert.equal(settlement.matched_units, 2);
+  assert.equal(settlement.remaining_units, 1);
+  assert.equal(settlement.incoming_margin_refund, 40);
+  assert.equal(settlement.remaining_margin, 20);
+  assert.equal(settlement.realized_pnl, 20);
+  assert.deepEqual(settlement.allocations[0], {
+    trade_id: 'long-lot',
+    units: 2,
+    open_units: 2,
+    pnl: 20,
+    margin_released: 40,
+    remaining_units: 0,
+    remaining_margin: 0,
+    closed: true
+  });
+});
+
+test('partially netted fills keep realized PnL in the displayed position total', () => {
+  assert.match(serverJs, /unrealized_pnl: unrealizedPnl,[\s\S]*?live_pnl: Number\(trade\.pnl \|\| 0\) \+ unrealizedPnl/);
+  assert.match(appJs, /const pnl = Number\(trade\.pnl \|\| 0\)\s+\+ priceDiff \* Number\(trade\.remaining_units \?\? trade\.units\) \* quoteToUsdRate/);
+});
+
+test('partial trade updates preserve omitted values and explicit null clears one level', () => {
+  const trade = {
+    status: 'PENDING',
+    market_type: 'CRYPTO',
+    sl_tp_mode: 'price',
+    trigger_price: 100,
+    sl: 90,
+    tp: 120,
+    sl_amount: null,
+    tp_amount: null
+  };
+  assert.deepEqual(mergeTradeUpdateValues(trade, { tp: 125 }), {
+    mode: 'price',
+    trigger_price: 100,
+    sl: 90,
+    tp: 125,
+    sl_amount: null,
+    tp_amount: null
+  });
+  assert.equal(mergeTradeUpdateValues(trade, { sl: null }).sl, null);
 });
 
 test('order terminal exposes and submits the dollar amount mode', () => {
   assert.match(appHtml, /id="order-sl-tp-amount-mode"/);
   assert.match(appHtml, /Use dollar P&amp;L for SL\/TP/);
-  assert.match(appJs, /sl_tp_mode: amountMode \? 'amount' : isForex \? 'pips' : 'price'/);
+  assert.match(appJs, /sl_tp_mode: amountMode \? 'amount' : isForex && !draftUsesPriceStops \? 'pips' : 'price'/);
   assert.match(appJs, /sl_amount: amountMode \? sl : null/);
   assert.match(appJs, /tp_amount: amountMode \? tp : null/);
   assert.match(serverJs, /resolveStopTargetPrices\(\{/);

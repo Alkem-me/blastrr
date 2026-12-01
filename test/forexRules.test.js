@@ -126,11 +126,10 @@ test('forex margin is standard-lot notional converted to USD and divided by leve
 test('leveraged forex sizing increases exposure while reserving only required margin', () => {
   const baseLots = 0.1;
   const leverage = 20;
-  assert.deepEqual(calculateForexMargin(baseLots * leverage, 1.1, leverage, 1), {
-    units: 200000,
-    notionalUsd: 220000,
-    marginUsd: 11000
-  });
+  const position = calculateForexMargin(baseLots * leverage, 1.1, leverage, 1);
+  assert.equal(position.units, 200000);
+  assert.ok(Math.abs(position.notionalUsd - 220000) < 1e-8);
+  assert.ok(Math.abs(position.marginUsd - 11000) < 1e-8);
 });
 
 test('forex PnL converts pip movement into account USD', () => {
@@ -141,7 +140,7 @@ test('forex PnL converts pip movement into account USD', () => {
 });
 
 test('forex stops support pip distances and dollar risk amounts', () => {
-  assert.deepEqual(resolveForexStopTargetPrices({
+  const pipLevels = resolveForexStopTargetPrices({
     executionPrice: 1.1,
     units: 100000,
     quoteToUsdRate: 1,
@@ -150,8 +149,10 @@ test('forex stops support pip distances and dollar risk amounts', () => {
     mode: 'pips',
     sl: 20,
     tp: 35
-  }), { sl: 1.098, tp: 1.1035 });
-  assert.deepEqual(resolveForexStopTargetPrices({
+  });
+  assert.ok(Math.abs(pipLevels.sl - 1.098) < 1e-12);
+  assert.ok(Math.abs(pipLevels.tp - 1.1035) < 1e-12);
+  const dollarLevels = resolveForexStopTargetPrices({
     executionPrice: 1.1,
     units: 100000,
     quoteToUsdRate: 1,
@@ -160,7 +161,32 @@ test('forex stops support pip distances and dollar risk amounts', () => {
     mode: 'amount',
     slAmount: 100,
     tpAmount: 200
-  }), { sl: 1.099, tp: 1.102 });
+  });
+  assert.ok(Math.abs(dollarLevels.sl - 1.099) < 1e-12);
+  assert.ok(Math.abs(dollarLevels.tp - 1.102) < 1e-12);
+});
+
+test('forex price-mode protections accept positive trigger prices on either side', () => {
+  const levels = resolveForexStopTargetPrices({
+    executionPrice: 1.1,
+    units: 100000,
+    quoteToUsdRate: 1,
+    pipSize: 0.0001,
+    side: 'BUY',
+    mode: 'price',
+    sl: 1.12,
+    tp: 1.08
+  });
+  assert.deepEqual(levels, { sl: 1.12, tp: 1.08 });
+  assert.throws(() => resolveForexStopTargetPrices({
+    executionPrice: 1.1,
+    units: 100000,
+    quoteToUsdRate: 1,
+    pipSize: 0.0001,
+    side: 'BUY',
+    mode: 'price',
+    sl: 0
+  }), /positive, finite trigger prices/);
 });
 
 test('XAUUSD dollar exits target the requested PnL independently of 50x leverage', () => {

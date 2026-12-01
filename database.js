@@ -258,11 +258,16 @@ function initTables() {
       sl_tp_mode TEXT NOT NULL DEFAULT 'price',
       sl_amount REAL,
       tp_amount REAL,
+      cancel_reason TEXT,
+      close_reason TEXT,
       pnl REAL DEFAULT 0,
       status TEXT DEFAULT 'OPEN',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       closed_at DATETIME,
       leverage INTEGER DEFAULT 1,
+      remaining_units REAL,
+      remaining_size_usd REAL,
+      copy_action_id TEXT,
       FOREIGN KEY(account_id) REFERENCES accounts(id)
     )`);
 
@@ -293,10 +298,47 @@ function initTables() {
       leader_trade_id TEXT NOT NULL,
       follower_trade_id TEXT NOT NULL UNIQUE,
       group_id TEXT NOT NULL,
+      size_pct REAL NOT NULL DEFAULT 100,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY(leader_trade_id, follower_trade_id)
     )`);
     db.run('CREATE INDEX IF NOT EXISTS idx_trade_copy_links_leader ON trade_copy_links(leader_trade_id)');
+    db.all('PRAGMA table_info(trade_copy_links)', (linkColumnsErr, linkColumns) => {
+      if (linkColumnsErr) {
+        console.error('Unable to inspect trade_copy_links schema', linkColumnsErr.message);
+        return;
+      }
+      if (!linkColumns.some(column => column.name === 'size_pct')) {
+        db.run('ALTER TABLE trade_copy_links ADD COLUMN size_pct REAL NOT NULL DEFAULT 100', alterErr => {
+          if (alterErr) console.error('Unable to add trade_copy_links.size_pct', alterErr.message);
+          if (!alterErr) {
+            db.run(
+              `UPDATE trade_copy_links SET size_pct = COALESCE((
+                SELECT m.size_pct FROM trade_copy_group_members m
+                WHERE m.group_id = trade_copy_links.group_id
+                  AND m.account_id = (SELECT t.account_id FROM trades t WHERE t.id = trade_copy_links.follower_trade_id)
+              ), size_pct)`
+            );
+          }
+        });
+      }
+    });
+    db.run(`CREATE TABLE IF NOT EXISTS trade_copy_actions (
+      id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL,
+      wallet_address TEXT NOT NULL,
+      leader_trade_id TEXT NOT NULL,
+      follower_account_id TEXT NOT NULL,
+      follower_trade_id TEXT,
+      action_type TEXT NOT NULL CHECK(action_type IN ('OPEN', 'CLOSE', 'UPDATE')),
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED')),
+      error TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_trade_copy_actions_group_status ON trade_copy_actions(group_id, status, created_at)');
 
     db.run(`CREATE TABLE IF NOT EXISTS account_trade_journals (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1215,13 +1257,21 @@ function initTables() {
         ['pip_size', 'REAL'],
         ['sl_tp_mode', "TEXT NOT NULL DEFAULT 'price'"],
         ['sl_amount', 'REAL'],
-        ['tp_amount', 'REAL']
+        ['tp_amount', 'REAL'],
+        ['cancel_reason', 'TEXT'],
+        ['close_reason', 'TEXT'],
+        ['remaining_units', 'REAL'],
+        ['remaining_size_usd', 'REAL'],
+        ['copy_action_id', 'TEXT']
       ].forEach(([name, type]) => {
         if (!columns.some(column => column.name === name)) {
           db.run(`ALTER TABLE trades ADD COLUMN ${name} ${type}`, alterErr => {
             if (alterErr) console.error(`Unable to add trades.${name}`, alterErr.message);
           });
         }
+      });
+      db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_copy_action_id ON trades(copy_action_id) WHERE copy_action_id IS NOT NULL', indexErr => {
+        if (indexErr) console.error('Unable to index copied trade actions', indexErr.message);
       });
 
       db.all("PRAGMA table_info(user_reviews)", (err, columns) => {

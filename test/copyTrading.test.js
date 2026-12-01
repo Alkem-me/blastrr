@@ -39,6 +39,24 @@ test('leader trades copy independently sized orders and linked exits', () => {
   assert.match(serverJs, /closeOutstandingCopyTrades\(req\.walletAddress/);
 });
 
+test('leader trade updates mirror and retain retryable follower actions', () => {
+  assert.match(serverJs, /function getCopyTradeUpdateChanges\(leaderTrade, sizePct\)/);
+  assert.match(serverJs, /app\.post\('\/api\/trades\/update'/);
+  assert.match(serverJs, /actionType: 'UPDATE'/);
+  assert.match(serverJs, /finishCopyAction\(actionId, \{ status: 'FAILED', error: followerErr\.error \}/);
+  assert.match(serverJs, /Follower update was not attempted because its retry record could not be saved\./);
+  assert.match(serverJs, /size_pct: link\.size_pct/);
+  assert.match(serverJs, /action\.action_type !== 'OPEN'\) return startAction\(runAction\)/);
+  assert.match(serverJs, /SELECT t\.\* FROM trades t JOIN accounts a ON a\.id = t\.account_id/);
+  assert.match(serverJs, /const latestChanges = getCopyTradeUpdateChanges\(leaderTrade, payload\.size_pct \|\| 100\)/);
+  assert.match(serverJs, /app\.post\('\/api\/trade-copy\/actions\/:actionId\/retry'/);
+  assert.match(serverJs, /follower updates could not be loaded/);
+  assert.match(appJs, /function retryCopyAction\(actionId\)/);
+  assert.match(appJs, /Trade updated; \$\{failedCopies\.length\} follower update\(s\) failed/);
+  assert.match(appJs, /async function loadOpenTrades/);
+  assert.match(databaseJs, /action_type TEXT NOT NULL CHECK\(action_type IN \('OPEN', 'CLOSE', 'UPDATE'\)\)/);
+});
+
 test('copy-trading emergency flatten closes tracked trades across paused or deleted groups', () => {
   assert.match(serverJs, /app\.post\('\/api\/trade-copy\/flatten', sensitiveLimiter, requireWalletSession/);
   assert.match(serverJs, /UPDATE trade_copy_groups SET active = 0/);

@@ -777,6 +777,22 @@
         .chart-drawing-status { flex: 1 0 180px; min-width: 120px; color: #8792a0; font-size: 9px; line-height: 1.35; text-align: right; }
         .live-market-chart-host.is-drawing { cursor: crosshair; }
         .live-market-chart-drawings { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+        .live-market-chart-trade-overlays { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+        .live-market-trade-line { stroke-width: 1.5; stroke-dasharray: 6 4; opacity: 0.86; vector-effect: non-scaling-stroke; }
+        .live-market-trade-label { pointer-events: auto; cursor: ns-resize; touch-action: none; }
+        .live-market-trade-label rect { fill: rgba(8, 12, 16, 0.94); stroke-width: 1; }
+        .live-market-trade-label text { fill: #f3f4f6; font: 600 10px Inter, sans-serif; font-variant-numeric: tabular-nums; }
+        .live-market-trade-label circle { stroke: #080c10; stroke-width: 2; }
+        .live-market-trade-label:focus-visible rect { stroke-width: 2.5; }
+        .live-market-trade-label.is-entry { cursor: default; }
+        .live-market-trade-label.is-draft rect { stroke-dasharray: 3 2; }
+        .live-market-trade-overlays.is-dragging { cursor: ns-resize; }
+        .limit-order-preview-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 10px; border: 1px solid rgba(96, 165, 250, 0.28); border-radius: 9px; background: rgba(30, 64, 110, 0.14); }
+        .limit-order-preview-actions[hidden] { display: none; }
+        .limit-order-preview-actions p { flex: 1 1 100%; margin: 0; color: #bfdbfe; font-size: 11px; }
+        .limit-order-confirm-button, .limit-order-cancel-button { min-height: 34px; padding: 7px 11px; border: 1px solid rgba(96, 165, 250, 0.38); border-radius: 7px; background: rgba(37, 99, 235, 0.2); color: #dbeafe; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; }
+        .limit-order-cancel-button { border-color: rgba(180, 190, 200, 0.16); background: transparent; color: #aeb4bc; }
+        .order-actions button.is-preview-selected { outline: 2px solid rgba(191, 219, 254, 0.72); outline-offset: 2px; }
         .live-market-chart-timezone { position: absolute; top: 6px; right: 56px; z-index: 3; padding: 2px 5px; border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 4px; background: rgba(9, 13, 19, 0.86); color: #9ca3af; font-size: 9px; line-height: 1.2; pointer-events: none; }
         .live-market-chart-drawing-measure-label { fill: #bfdbfe; font: 11px sans-serif; paint-order: stroke; stroke: #090d13; stroke-width: 3px; }
         .market-hours-status { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid rgba(104, 240, 192, 0.2); border-radius: 999px; background: rgba(16, 90, 72, 0.2); color: #6ee7b7; font-size: 10px; font-weight: 800; letter-spacing: 0.045em; white-space: nowrap; }
@@ -889,6 +905,7 @@
         .order-actions .btn-buy, .order-actions .btn-sell { margin: 0; min-height: 46px; }
         .trade-feedback { min-height: 18px; margin: 10px 0 0; color: #f87171; font-size: 12px; }
         .trade-feedback:empty { display: none; }
+        .copy-action-retry { margin: 3px 4px 3px 0; padding: 3px 7px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
         .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
         .plans-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(265px, 1fr)); gap: 24px; }
         .purchase-plan-card { position: relative; display: flex; min-width: 0; flex-direction: column; gap: 14px; padding: 20px; overflow: hidden; border: 1px solid rgba(203, 213, 225, 0.11); border-radius: 16px; background: linear-gradient(145deg, rgba(15, 9, 22, 0.98), rgba(7, 5, 11, 0.99)); }

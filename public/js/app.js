@@ -73,6 +73,8 @@ let connectedWallet = null;
         let liveMarketDrawingAnchor = null;
         let liveMarketDrawingSvg = null;
         let liveMarketDrawingHost = null;
+        let liveMarketTradeSvg = null;
+        let liveMarketTradeDrag = null;
         let liveMarketDrawingsStorageKey = null;
         let liveMarketTimeframeSeconds = 60;
         let liveMarketChartGeneration = 0;
@@ -97,7 +99,12 @@ let connectedWallet = null;
         let autoSyncInterval = null;
         let currentLivePrice = 0;
         let displayedOpenTrades = [];
+        const notifiedCancelledLimitOrders = new Set();
+        const notifiedCopyActionFailures = new Set();
         let tradeExecutionInProgress = false;
+        let tradeUpdateInProgress = false;
+        let pendingLimitDraftSide = null;
+        let draftUsesPriceStops = false;
         const accountCalendarMonths = new Map();
         const accountJournalDays = new Map();
         const accountJournalDrafts = new Map();
@@ -218,6 +225,62 @@ let connectedWallet = null;
         function setTradeFeedback(message) {
             const feedback = document.getElementById('trade-feedback');
             if (feedback) feedback.textContent = message || '';
+        }
+
+        function setCopyActionFeedback(message, actions = []) {
+            const feedback = document.getElementById('trade-feedback');
+            if (!feedback) return;
+            feedback.textContent = message || '';
+            for (const action of actions.slice(0, 3)) {
+                if (!action.action_id) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'copy-action-retry';
+                button.textContent = `Retry ${String(action.action_type || 'copy').toLowerCase()} for ${action.account_id || action.follower_account_id || 'follower'}`;
+                button.addEventListener('click', () => retryCopyAction(action.action_id));
+                feedback.append(document.createTextNode(' '), button);
+            }
+        }
+
+        function notifyCopyActionFailures(accountId, actions) {
+            const newActions = (actions || []).filter(action => {
+                const notificationKey = `${accountId}:${action.action_id}`;
+                if (!action.action_id || notifiedCopyActionFailures.has(notificationKey)) return false;
+                notifiedCopyActionFailures.add(notificationKey);
+                return true;
+            });
+            if (!newActions.length) return;
+            setCopyActionFeedback(newActions.slice(0, 3).map(action =>
+                `${action.action_type} could not be mirrored to account ${action.follower_account_id}: ${action.error}`
+            ).join(' '), newActions);
+        }
+
+        async function retryCopyAction(actionId) {
+            try {
+                const response = await walletFetch(`/api/trade-copy/actions/${encodeURIComponent(actionId)}/retry`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to retry the follower action.');
+                setTradeFeedback('Follower action retry completed.');
+                if (selectedAccountId) await loadOpenTrades(selectedAccountId);
+            } catch (error) {
+                setCopyActionFeedback(`Follower action retry failed: ${error.message || 'Please retry.'}`, [{ action_id: actionId }]);
+            }
+        }
+
+        function notifyCancelledLimitOrders(accountId, orders) {
+            const newOrders = (orders || []).filter(order => {
+                const notificationKey = `${accountId}:${order.id}`;
+                if (notifiedCancelledLimitOrders.has(notificationKey)) return false;
+                notifiedCancelledLimitOrders.add(notificationKey);
+                return true;
+            });
+            if (!newOrders.length) return;
+            setTradeFeedback(newOrders.slice(0, 3).map(order =>
+                `${order.symbol} limit order cancelled: ${order.cancel_reason}`
+            ).join(' '));
         }
 
         async function readAdminApiResponse(response, endpoint) {
@@ -513,6 +576,9 @@ let connectedWallet = null;
                 if (row) selectWatchlistMarket(row.dataset.marketSymbol);
             });
             document.getElementById('market-watchlist-toggle')?.addEventListener('click', toggleMarketWatchlist);
+            ['order-sl', 'order-tp'].forEach(id => {
+                document.getElementById(id)?.addEventListener('input', () => renderChartTradeOverlays(displayedOpenTrades));
+            });
             document.querySelector('.market-watchlist-filters')?.addEventListener('click', event => {
                 const button = event.target.closest('[data-watchlist-filter]');
                 if (!button) return;
@@ -918,6 +984,8 @@ let connectedWallet = null;
             liveMarketDrawingAnchor = null;
             liveMarketDrawingSvg = null;
             liveMarketDrawingHost = null;
+            liveMarketTradeSvg = null;
+            liveMarketTradeDrag = null;
             liveMarketDrawingsStorageKey = null;
         }
 
@@ -1288,7 +1356,10 @@ let connectedWallet = null;
                         const { width, height } = entry.contentRect;
                         if (targetChart && width > 0 && height > 0) {
                             targetChart.resize(width, height);
-                            if (targetChart === liveMarketChart) renderLiveChartDrawings();
+                            if (targetChart === liveMarketChart) {
+                                renderLiveChartDrawings();
+                                renderChartTradeOverlays(displayedOpenTrades);
+                            }
                         }
                     }
                 });
@@ -1576,6 +1647,7 @@ let connectedWallet = null;
             observeLiveMarketChart(liveMarketChart, chartHost);
             syncLiveChartRanges(liveMarketChart);
             setupLiveChartDrawings(chartHost, source, pair, timeframe);
+            setupLiveChartTradeOverlays(chartHost);
 
             if (source === 'SWISSQUOTE') {
                 liveMarketChartStatus.textContent = 'Loading Forex chart history…';
@@ -1716,6 +1788,342 @@ let connectedWallet = null;
             if (option) initLiveMarketChart(option.dataset.pair, option.dataset.source);
         }
 
+        function tradeOverlayPnlAtPrice(trade, price) {
+            const entry = Number(trade.status === 'PENDING'
+                ? (trade.trigger_price ?? trade.entry_price)
+                : trade.entry_price);
+            const exit = Number(price);
+            const units = Number(trade.remaining_units ?? trade.units);
+            const market = findConfiguredMarket(trade.symbol);
+            const quoteRate = market?.asset_class === 'FOREX'
+                ? getClientForexQuoteToUsdRate(market.quote_currency)
+                : 1;
+            if (![entry, exit, units, quoteRate].every(Number.isFinite) ||
+                entry <= 0 || exit <= 0 || units <= 0 || quoteRate <= 0) return null;
+            const pnl = (trade.side === 'BUY' ? exit - entry : entry - exit) * units * quoteRate;
+            return Number(trade.pnl || 0) + pnl;
+        }
+
+        function formatTradeOverlayPnl(value) {
+            if (!Number.isFinite(value)) return 'P&L —';
+            const amount = new Intl.NumberFormat(undefined, {
+                style: 'currency',
+                currency: 'USD',
+                signDisplay: 'always',
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            }).format(value);
+            return amount;
+        }
+
+        function getDraftLimitPreview({ entryPriceOverride, field, price } = {}) {
+            if (!pendingLimitDraftSide || document.getElementById('order-type')?.value !== 'LIMIT') return null;
+            const symbol = document.getElementById('order-symbol')?.value;
+            const market = findConfiguredMarket(symbol);
+            const isForex = market?.asset_class === 'FOREX';
+            const enteredSize = Number(document.getElementById('order-size-usd')?.value);
+            const leverage = Number(document.getElementById('order-leverage')?.value) || 1;
+            const entry = Number(entryPriceOverride ?? document.getElementById('order-price')?.value);
+            if (!market || !Number.isFinite(entry) || entry <= 0 ||
+                !Number.isFinite(enteredSize) || enteredSize <= 0 || leverage <= 0) return null;
+            const quoteRate = isForex ? getClientForexQuoteToUsdRate(market.quote_currency) : 1;
+            if (!Number.isFinite(quoteRate) || quoteRate <= 0) return null;
+            const units = isForex
+                ? enteredSize * leverage * Number(market.lot_units)
+                : enteredSize * leverage / entry;
+            if (!Number.isFinite(units) || units <= 0) return null;
+
+            const amountMode = document.getElementById('order-sl-tp-amount-mode')?.checked === true;
+            const mode = amountMode ? 'amount' : draftUsesPriceStops ? 'price' : isForex ? 'pips' : 'price';
+            const slInput = document.getElementById('order-sl')?.value;
+            const tpInput = document.getElementById('order-tp')?.value;
+            const slValue = slInput === '' ? null : Number(slInput);
+            const tpValue = tpInput === '' ? null : Number(tpInput);
+            if ([slValue, tpValue].some(value => value != null && (!Number.isFinite(value) || value <= 0))) return null;
+            const direction = pendingLimitDraftSide === 'BUY' ? 1 : -1;
+            let sl = null;
+            let tp = null;
+            if (mode === 'amount') {
+                sl = slValue == null ? null : entry - direction * slValue / (units * quoteRate);
+                tp = tpValue == null ? null : entry + direction * tpValue / (units * quoteRate);
+            } else if (mode === 'pips') {
+                sl = slValue == null ? null : entry - direction * slValue * Number(market.pip_size);
+                tp = tpValue == null ? null : entry + direction * tpValue * Number(market.pip_size);
+            } else {
+                sl = slValue;
+                tp = tpValue;
+            }
+            if (field === 'sl') sl = price;
+            if (field === 'tp') tp = price;
+            if ([sl, tp].some(value => value != null && (!Number.isFinite(value) || value <= 0))) return null;
+            const trade = {
+                id: '__limit-preview__',
+                symbol,
+                side: pendingLimitDraftSide,
+                status: 'PENDING',
+                order_type: 'LIMIT',
+                trigger_price: entry,
+                entry_price: entry,
+                units,
+                remaining_units: units,
+                sl: Number.isFinite(sl) && sl > 0 ? sl : null,
+                tp: Number.isFinite(tp) && tp > 0 ? tp : null,
+                sl_tp_mode: mode,
+                isDraft: true
+            };
+            if (field === 'trigger_price') {
+                trade.trigger_price = price;
+                trade.entry_price = price;
+                return getDraftLimitPreview({ entryPriceOverride: price });
+            }
+            return trade;
+        }
+
+        function chartTradeOverlayPriceLabel(price) {
+            const market = findConfiguredMarket(document.getElementById('order-symbol')?.value);
+            const pipSize = Number(market?.pip_size);
+            const precision = market?.asset_class === 'FOREX' && Number.isFinite(pipSize) && pipSize > 0
+                ? Math.min(8, Math.ceil(-Math.log10(pipSize)) + 1)
+                : 8;
+            return Number(price).toLocaleString(undefined, { maximumFractionDigits: precision });
+        }
+
+        function createTradeOverlayLine(trade, field, price, caption, color, plotWidth, plotHeight, occupiedLabels, draggable = false) {
+            const value = Number(price);
+            if (!Number.isFinite(value) || value <= 0) return;
+            let y = liveMarketCandleSeries.priceToCoordinate(value);
+            if (!Number.isFinite(y) || y < 0 || y > plotHeight) return;
+            const line = createChartDrawingSvgElement('line', {
+                x1: 0,
+                x2: plotWidth,
+                y1: y,
+                y2: y,
+                class: 'live-market-trade-line',
+                stroke: color,
+                'stroke-dasharray': trade.isDraft || trade.status === 'PENDING' ? '6 4' : '3 3'
+            });
+            liveMarketTradeSvg.append(line);
+            let labelY = Math.max(12, Math.min(plotHeight - 12, y));
+            for (let attempt = 0; attempt < 8 && occupiedLabels.some(previous => Math.abs(previous - labelY) < 21); attempt += 1) {
+                labelY = labelY > plotHeight / 2 ? labelY - 21 : labelY + 21;
+                labelY = Math.max(12, Math.min(plotHeight - 12, labelY));
+            }
+            occupiedLabels.push(labelY);
+            const labelX = Math.max(6, plotWidth - 184);
+            const group = createChartDrawingSvgElement('g', {
+                class: `live-market-trade-label${field === 'entry' ? ' is-entry' : ''}${trade.isDraft ? ' is-draft' : ''}`,
+                transform: `translate(${labelX}, ${labelY - 10})`
+            });
+            if (draggable) {
+                group.dataset.tradeId = String(trade.id);
+                group.dataset.tradeField = field;
+                group.setAttribute('role', 'button');
+                group.setAttribute('tabindex', '0');
+                group.setAttribute('aria-label', `Drag to edit ${caption} price ${chartTradeOverlayPriceLabel(value)}`);
+            }
+            const rect = createChartDrawingSvgElement('rect', {
+                x: 0,
+                y: 0,
+                width: 178,
+                height: 20,
+                rx: 5,
+                stroke: color
+            });
+            const handle = createChartDrawingSvgElement('circle', {
+                cx: 8,
+                cy: 10,
+                r: 4,
+                fill: color
+            });
+            const text = createChartDrawingSvgElement('text', { x: 17, y: 13.5 });
+            text.textContent = `${caption} · ${chartTradeOverlayPriceLabel(value)}`;
+            group.append(rect, handle, text);
+            const title = createChartDrawingSvgElement('title');
+            title.textContent = draggable ? 'Drag to change this trade level' : caption;
+            group.append(title);
+            liveMarketTradeSvg.append(group);
+        }
+
+        async function commitChartTradeDrag() {
+            const drag = liveMarketTradeDrag;
+            if (!drag) return;
+            liveMarketTradeDrag = null;
+            liveMarketTradeSvg?.classList.remove('is-dragging');
+            if (!Number.isFinite(drag.previewPrice) || drag.previewPrice <= 0) {
+                renderChartTradeOverlays(displayedOpenTrades);
+                return;
+            }
+            if (drag.isDraft) {
+                const input = document.getElementById(drag.field === 'trigger_price' ? 'order-price' : `order-${drag.field}`);
+                if (!input) return;
+                if (drag.field === 'trigger_price') {
+                    input.value = String(drag.previewPrice);
+                    userHasEditedPrice = true;
+                    calculateMetrics();
+                } else {
+                    const preview = getDraftLimitPreview();
+                    if (!preview) return;
+                    const amountToggle = document.getElementById('order-sl-tp-amount-mode');
+                    if (amountToggle?.checked || (!draftUsesPriceStops && findConfiguredMarket(preview.symbol)?.asset_class === 'FOREX')) {
+                        amountToggle.checked = false;
+                        draftUsesPriceStops = true;
+                        document.getElementById('order-sl').value = preview.sl == null ? '' : String(preview.sl);
+                        document.getElementById('order-tp').value = preview.tp == null ? '' : String(preview.tp);
+                        toggleStopAmountMode(false);
+                    }
+                    input.value = String(drag.previewPrice);
+                }
+                renderChartTradeOverlays(displayedOpenTrades);
+                return;
+            }
+            if (tradeUpdateInProgress) return;
+            const trade = displayedOpenTrades.find(item => String(item.id) === drag.tradeId);
+            if (!trade) return;
+            const updates = TradeOverlayRules.buildTradeUpdatePayload(
+                String(trade.id),
+                drag.field,
+                drag.previewPrice
+            );
+            tradeUpdateInProgress = true;
+            setTradeFeedback(`Updating ${drag.field === 'trigger_price' ? 'limit entry' : drag.field.toUpperCase()}…`);
+            try {
+                const response = await walletFetch('/api/trades/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(updates)
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data?.error || `Trade update failed (HTTP ${response.status}).`);
+                await loadOpenTrades(selectedAccountId);
+                const failedCopies = (data.copy_results || []).filter(result => !result.success);
+                if (failedCopies.length) {
+                    failedCopies.forEach(result => {
+                        if (result.action_id) notifiedCopyActionFailures.add(`${result.account_id}:${result.action_id}`);
+                    });
+                    setCopyActionFeedback(
+                        `Trade updated; ${failedCopies.length} follower update(s) failed: ${failedCopies.map(result => `${result.account_id}: ${result.error}`).join(' ')}`,
+                        failedCopies
+                    );
+                } else if (data.copy_error) {
+                    setTradeFeedback(data.copy_error);
+                } else {
+                    setTradeFeedback('Trade updated.');
+                }
+            } catch (error) {
+                setTradeFeedback(error.message || 'Unable to update trade.');
+                await loadOpenTrades(selectedAccountId).catch(refreshError => {
+                    console.warn('Unable to refresh trades after a failed edit:', refreshError);
+                });
+            } finally {
+                tradeUpdateInProgress = false;
+            }
+        }
+
+        function setupLiveChartTradeOverlays(host) {
+            liveMarketTradeSvg = createChartDrawingSvgElement('svg', {
+                class: 'live-market-chart-trade-overlays',
+                'aria-label': 'Trade levels. Drag stop loss, take profit, or pending limit entry to edit.'
+            });
+            host.append(liveMarketTradeSvg);
+            liveMarketTradeSvg.addEventListener('pointerdown', event => {
+                const target = event.target.closest?.('[data-trade-id][data-trade-field]');
+                if (!target || event.button !== 0 || tradeUpdateInProgress) return;
+                const tradeId = target.dataset.tradeId;
+                const isDraft = tradeId === '__limit-preview__';
+                const trade = isDraft
+                    ? getDraftLimitPreview()
+                    : displayedOpenTrades.find(item => String(item.id) === tradeId);
+                if (!trade || (isDraft && !pendingLimitDraftSide)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const field = target.dataset.tradeField;
+                const inputPoint = event.clientY - host.getBoundingClientRect().top;
+                const previewPrice = liveMarketCandleSeries.coordinateToPrice(inputPoint);
+                liveMarketTradeDrag = {
+                    tradeId,
+                    field,
+                    isDraft,
+                    pointerId: event.pointerId,
+                    previewPrice: Number.isFinite(previewPrice) ? previewPrice : Number(
+                        field === 'trigger_price' ? trade.trigger_price : trade[field]
+                    )
+                };
+                liveMarketTradeSvg.classList.add('is-dragging');
+                liveMarketTradeSvg.setPointerCapture?.(event.pointerId);
+            });
+            liveMarketTradeSvg.addEventListener('pointermove', event => {
+                if (!liveMarketTradeDrag || liveMarketTradeDrag.pointerId !== event.pointerId) return;
+                const y = event.clientY - host.getBoundingClientRect().top;
+                const price = liveMarketCandleSeries.coordinateToPrice(y);
+                if (!Number.isFinite(price) || price <= 0) return;
+                liveMarketTradeDrag.previewPrice = price;
+                renderChartTradeOverlays(displayedOpenTrades);
+                event.preventDefault();
+            });
+            liveMarketTradeSvg.addEventListener('pointerup', event => {
+                if (!liveMarketTradeDrag || liveMarketTradeDrag.pointerId !== event.pointerId) return;
+                event.preventDefault();
+                void commitChartTradeDrag();
+            });
+            liveMarketTradeSvg.addEventListener('pointercancel', () => {
+                liveMarketTradeDrag = null;
+                liveMarketTradeSvg?.classList.remove('is-dragging');
+                renderChartTradeOverlays(displayedOpenTrades);
+            });
+            liveMarketTradeSvg.addEventListener('keydown', event => {
+                const target = event.target.closest?.('[data-trade-id][data-trade-field]');
+                if (!target || !['ArrowUp', 'ArrowDown'].includes(event.key) || tradeUpdateInProgress) return;
+                const tradeId = target.dataset.tradeId;
+                const isDraft = tradeId === '__limit-preview__';
+                const trade = isDraft
+                    ? getDraftLimitPreview()
+                    : displayedOpenTrades.find(item => String(item.id) === tradeId);
+                if (!trade) return;
+                const field = target.dataset.tradeField;
+                const currentPrice = Number(field === 'trigger_price'
+                    ? (trade.trigger_price ?? trade.entry_price)
+                    : trade[field]);
+                const currentY = liveMarketCandleSeries.priceToCoordinate(currentPrice);
+                if (!Number.isFinite(currentY)) return;
+                const price = liveMarketCandleSeries.coordinateToPrice(currentY + (event.key === 'ArrowUp' ? -1 : 1));
+                if (!Number.isFinite(price) || price <= 0) return;
+                event.preventDefault();
+                liveMarketTradeDrag = { tradeId, field, isDraft, previewPrice: price };
+                void commitChartTradeDrag();
+            });
+            host.addEventListener('wheel', () => window.requestAnimationFrame(() => renderChartTradeOverlays(displayedOpenTrades)), { passive: true });
+            host.addEventListener('pointerup', () => window.requestAnimationFrame(() => renderChartTradeOverlays(displayedOpenTrades)));
+            liveMarketChart.timeScale().subscribeVisibleLogicalRangeChange(() => renderChartTradeOverlays(displayedOpenTrades));
+        }
+
+        function tradeOverlayWhileDragging(trade) {
+            const drag = liveMarketTradeDrag;
+            if (!drag || drag.isDraft || String(trade.id) !== drag.tradeId) return trade;
+            const preview = { ...trade };
+            const price = drag.previewPrice;
+            if (drag.field === 'trigger_price' && trade.status === 'PENDING') {
+                const oldEntry = Number(trade.trigger_price ?? trade.entry_price);
+                const units = Number(trade.remaining_units ?? trade.units);
+                const direction = trade.side === 'BUY' ? 1 : -1;
+                const market = findConfiguredMarket(trade.symbol);
+                const quoteRate = market?.asset_class === 'FOREX'
+                    ? getClientForexQuoteToUsdRate(market.quote_currency)
+                    : 1;
+                preview.trigger_price = price;
+                preview.entry_price = price;
+                if (trade.sl_tp_mode === 'amount' && Number.isFinite(units * quoteRate) && units * quoteRate > 0) {
+                    preview.sl = trade.sl_amount == null ? null : price - direction * Number(trade.sl_amount) / (units * quoteRate);
+                    preview.tp = trade.tp_amount == null ? null : price + direction * Number(trade.tp_amount) / (units * quoteRate);
+                } else if (trade.sl_tp_mode === 'pips' && Number(market?.pip_size) > 0) {
+                    preview.sl = trade.sl == null ? null : price - direction * Math.abs(oldEntry - Number(trade.sl)) / Number(market.pip_size) * Number(market.pip_size);
+                    preview.tp = trade.tp == null ? null : price + direction * Math.abs(Number(trade.tp) - oldEntry) / Number(market.pip_size) * Number(market.pip_size);
+                }
+            } else if (drag.field === 'sl' || drag.field === 'tp') {
+                preview[drag.field] = price;
+            }
+            return preview;
+        }
+
         function renderChartTradeOverlays(trades) {
             if (!liveMarketCandleSeries) return;
             liveMarketTradeLines.forEach(line => liveMarketCandleSeries.removePriceLine(line));
@@ -1723,49 +2131,120 @@ let connectedWallet = null;
             liveMarketTradeMarkers = [];
             if (activeAccount && isPermanentlyLockedCopyAccount(activeAccount)) {
                 liveMarketCandleSeries.setMarkers([]);
+                liveMarketTradeSvg?.replaceChildren();
                 return;
             }
-            const selectedSymbol = document.getElementById('order-symbol')?.value;
-            const isLimitMode = document.getElementById('order-type')?.value === 'LIMIT';
-            const validTrades = (trades || []).filter(trade =>
-                trade.symbol === selectedSymbol && trade.status === (isLimitMode ? 'PENDING' : 'OPEN')
-            );
-            const lineStyle = LightweightCharts.LineStyle?.Dashed ?? 2;
-            for (const trade of validTrades) {
-                const isLong = trade.side === 'BUY';
-                const isPending = trade.status === 'PENDING';
-                const tradeLabel = isPending ? (isLong ? 'LIMIT LONG' : 'LIMIT SHORT') : (isLong ? 'LONG' : 'SHORT');
-                const addPriceLine = (price, title, color, width = 1) => {
-                    const value = Number(price);
-                    if (!Number.isFinite(value) || value <= 0) return;
-                    liveMarketTradeLines.push(liveMarketCandleSeries.createPriceLine({
-                        price: value,
-                        color,
-                        lineWidth: width,
-                        lineStyle,
-                        axisLabelVisible: true,
-                        title
-                    }));
-                };
-                if (isPending) {
-                    const pendingPrice = Number(trade.trigger_price ?? trade.entry_price ?? currentLivePrice);
-                    addPriceLine(pendingPrice, `${tradeLabel} limit`, '#60a5fa', 2);
-                } else {
-                    addPriceLine(trade.entry_price, `${tradeLabel} entry`, isLong ? LIVE_CHART_THEME.up : LIVE_CHART_THEME.down, 2);
-                }
-                addPriceLine(trade.sl, `${tradeLabel} SL`, LIVE_CHART_THEME.down);
-                addPriceLine(trade.tp, `${tradeLabel} TP`, '#22d3ee');
+            if (liveMarketTradeSvg) {
+                const width = liveMarketDrawingHost?.clientWidth || liveMarketTradeSvg.clientWidth;
+                const height = liveMarketDrawingHost?.clientHeight || liveMarketTradeSvg.clientHeight;
+                liveMarketTradeSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+                liveMarketTradeSvg.replaceChildren();
+                const plotWidth = liveMarketChart.timeScale().width();
+                const plotHeight = Math.max(0, height - 28);
+                const occupiedLabels = [];
+                const selectedSymbol = document.getElementById('order-symbol')?.value;
+                const validTrades = (trades || []).filter(trade =>
+                    trade.symbol === selectedSymbol && ['OPEN', 'PENDING'].includes(trade.status)
+                );
+                for (const trade of validTrades) {
+                    const overlayTrade = tradeOverlayWhileDragging(trade);
+                    const isLong = overlayTrade.side === 'BUY';
+                    const isPending = overlayTrade.status === 'PENDING';
+                    const entry = Number(isPending ? (overlayTrade.trigger_price ?? overlayTrade.entry_price) : overlayTrade.entry_price);
+                    const marketPrice = Number(marketQuotesBySymbol.get(overlayTrade.symbol)?.price ?? overlayTrade.current_price ?? entry);
+                    const activePnl = isPending ? null : tradeOverlayPnlAtPrice(overlayTrade, marketPrice);
+                    const entryCaption = isPending
+                        ? `${overlayTrade.isDraft ? 'PREVIEW' : 'LIMIT'} ${isLong ? 'BUY' : 'SELL'}`
+                        : `${isLong ? 'LONG' : 'SHORT'} ${formatTradeOverlayPnl(activePnl)}`;
+                    createTradeOverlayLine(
+                        overlayTrade,
+                        isPending ? 'trigger_price' : 'entry',
+                        entry,
+                        entryCaption,
+                        isPending ? '#60a5fa' : (isLong ? LIVE_CHART_THEME.up : LIVE_CHART_THEME.down),
+                        plotWidth,
+                        plotHeight,
+                        occupiedLabels,
+                        isPending
+                    );
+                    for (const [field, color, caption] of [
+                        ['sl', LIVE_CHART_THEME.down, 'SL'],
+                        ['tp', '#22d3ee', 'TP']
+                    ]) {
+                        const level = Number(overlayTrade[field]);
+                        if (!Number.isFinite(level) || level <= 0) continue;
+                        const pnl = tradeOverlayPnlAtPrice(overlayTrade, level);
+                        createTradeOverlayLine(
+                            overlayTrade,
+                            field,
+                            level,
+                            `${caption} ${formatTradeOverlayPnl(pnl)}`,
+                            color,
+                            plotWidth,
+                            plotHeight,
+                            occupiedLabels,
+                            true
+                        );
+                    }
 
-                const entryTimestamp = new Date(trade.created_at).getTime();
-                const entryTime = Math.floor(entryTimestamp / (liveMarketTimeframeSeconds * 1000)) * liveMarketTimeframeSeconds;
-                if (Number.isFinite(entryTimestamp) && entryTime >= liveMarketFirstCandleTime && entryTime <= liveMarketLastCandle?.time) {
-                    liveMarketTradeMarkers.push({
-                        time: entryTime,
-                        position: isLong ? 'belowBar' : 'aboveBar',
-                        color: isPending ? '#60a5fa' : (isLong ? LIVE_CHART_THEME.up : LIVE_CHART_THEME.down),
-                        shape: isLong ? 'arrowUp' : 'arrowDown',
-                        text: isPending ? 'Limit' : `${isLong ? 'Long' : 'Short'} entry`
-                    });
+                    if (!overlayTrade.isDraft) {
+                        const entryTimestamp = new Date(overlayTrade.created_at).getTime();
+                        const entryTime = Math.floor(entryTimestamp / (liveMarketTimeframeSeconds * 1000)) * liveMarketTimeframeSeconds;
+                        if (Number.isFinite(entryTimestamp) && entryTime >= liveMarketFirstCandleTime && entryTime <= liveMarketLastCandle?.time) {
+                            liveMarketTradeMarkers.push({
+                                time: entryTime,
+                                position: isLong ? 'belowBar' : 'aboveBar',
+                                color: isPending ? '#60a5fa' : (isLong ? LIVE_CHART_THEME.up : LIVE_CHART_THEME.down),
+                                shape: isLong ? 'arrowUp' : 'arrowDown',
+                                text: isPending ? 'Limit' : `${isLong ? 'Long' : 'Short'} entry`
+                            });
+                        }
+                    }
+                }
+                const draft = getDraftLimitPreview(
+                    liveMarketTradeDrag?.isDraft
+                        ? { field: liveMarketTradeDrag.field, price: liveMarketTradeDrag.previewPrice }
+                        : {}
+                );
+                const confirmButton = document.getElementById('confirm-limit-order');
+                const previewStatus = document.getElementById('limit-order-preview-status');
+                if (confirmButton && pendingLimitDraftSide) confirmButton.disabled = !draft;
+                if (previewStatus && pendingLimitDraftSide) {
+                    previewStatus.textContent = draft
+                        ? `Review the ${pendingLimitDraftSide === 'BUY' ? 'Buy' : 'Sell'} Limit lines and estimated SL/TP P&L on the chart. Drag a handle to adjust before placing.`
+                        : 'Enter a valid limit price, position size, and positive finite SL/TP values before placing.';
+                }
+                if (draft) {
+                    const draftMarketPrice = Number(marketQuotesBySymbol.get(draft.symbol)?.price ?? draft.trigger_price);
+                    const entryPnl = tradeOverlayPnlAtPrice(draft, draftMarketPrice);
+                    createTradeOverlayLine(
+                        draft,
+                        'trigger_price',
+                        draft.trigger_price,
+                        `PREVIEW ${draft.side} · ${formatTradeOverlayPnl(entryPnl)}`,
+                        '#60a5fa',
+                        plotWidth,
+                        plotHeight,
+                        occupiedLabels,
+                        true
+                    );
+                    for (const [field, color, caption] of [
+                        ['sl', LIVE_CHART_THEME.down, 'SL'],
+                        ['tp', '#22d3ee', 'TP']
+                    ]) {
+                        if (draft[field] == null) continue;
+                        createTradeOverlayLine(
+                            draft,
+                            field,
+                            draft[field],
+                            `${caption} ${formatTradeOverlayPnl(tradeOverlayPnlAtPrice(draft, draft[field]))}`,
+                            color,
+                            plotWidth,
+                            plotHeight,
+                            occupiedLabels,
+                            true
+                        );
+                    }
                 }
             }
             liveMarketTradeMarkers.sort((left, right) => left.time - right.time);
@@ -2172,6 +2651,7 @@ let connectedWallet = null;
             currentLivePrice = price;
             updateMarketTabTitle(price, market.pair);
             updateLiveMarketChart(market.pair, price, publishTime);
+            renderChartTradeOverlays(displayedOpenTrades);
             if (market.asset_class === 'FOREX') renderForexChartStats(market, quote);
             else renderChartMarketStats(quote);
             const priceInput = document.getElementById('order-price');
@@ -2234,6 +2714,8 @@ let connectedWallet = null;
         function updateOrderType(orderType) {
             const normalizedOrderType = String(orderType || 'MARKET').toUpperCase() === 'LIMIT' ? 'LIMIT' : 'MARKET';
             const isLimit = normalizedOrderType === 'LIMIT';
+            pendingLimitDraftSide = null;
+            draftUsesPriceStops = false;
             const orderTypeInput = document.getElementById('order-type');
             if (orderTypeInput) orderTypeInput.value = normalizedOrderType;
             document.querySelectorAll('[data-order-type]').forEach(button => {
@@ -2252,8 +2734,16 @@ let connectedWallet = null;
             }
             const buyButton = document.getElementById('order-buy-button');
             const sellButton = document.getElementById('order-sell-button');
-            if (buyButton) buyButton.textContent = isLimit ? 'Place Buy Limit' : 'Execute Buy / Long';
-            if (sellButton) sellButton.textContent = isLimit ? 'Place Sell Limit' : 'Execute Sell / Short';
+            if (buyButton) {
+                buyButton.textContent = isLimit ? 'Preview Buy Limit' : 'Execute Buy / Long';
+                buyButton.classList.remove('is-preview-selected');
+            }
+            if (sellButton) {
+                sellButton.textContent = isLimit ? 'Preview Sell Limit' : 'Execute Sell / Short';
+                sellButton.classList.remove('is-preview-selected');
+            }
+            const previewActions = document.getElementById('limit-order-preview-actions');
+            if (previewActions) previewActions.hidden = true;
 
             const priceLabel = document.getElementById('order-price-label');
             const priceInput = document.getElementById('order-price');
@@ -2285,6 +2775,25 @@ let connectedWallet = null;
                     tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: #6b7280; padding: 24px;">${emptyMessage}</td></tr>`;
                 }
             }
+        }
+
+        function confirmLimitOrder() {
+            if (!pendingLimitDraftSide) {
+                setTradeFeedback('Choose Buy Limit or Sell Limit to preview an order first.');
+                return;
+            }
+            executeTrade(pendingLimitDraftSide, true);
+        }
+
+        function clearLimitOrderPreview() {
+            pendingLimitDraftSide = null;
+            draftUsesPriceStops = false;
+            const previewActions = document.getElementById('limit-order-preview-actions');
+            if (previewActions) previewActions.hidden = true;
+            document.getElementById('order-buy-button')?.classList.remove('is-preview-selected');
+            document.getElementById('order-sell-button')?.classList.remove('is-preview-selected');
+            renderChartTradeOverlays(displayedOpenTrades);
+            setTradeFeedback('');
         }
 
         function updateForexTicketLabels() {
@@ -2344,21 +2853,24 @@ let connectedWallet = null;
         }
 
         function toggleStopAmountMode(enabled) {
+            if (enabled) draftUsesPriceStops = false;
             const stopLabel = document.getElementById('order-sl-label');
             const targetLabel = document.getElementById('order-tp-label');
             const help = document.getElementById('order-sl-tp-mode-help');
             const stopInput = document.getElementById('order-sl');
             const targetInput = document.getElementById('order-tp');
             const isForex = tradingMarketMode === 'FOREX';
-            if (stopLabel) stopLabel.textContent = enabled ? 'Stop Loss amount ($ P&L)' : (isForex ? 'Stop Loss distance (pips)' : 'Stop Loss trigger price (SL)');
-            if (targetLabel) targetLabel.textContent = enabled ? 'Take Profit amount ($ P&L)' : (isForex ? 'Take Profit distance (pips)' : 'Take Profit trigger price (TP)');
+            const explicitPriceMode = !enabled && draftUsesPriceStops;
+            if (stopLabel) stopLabel.textContent = enabled ? 'Stop Loss amount ($ P&L)' : explicitPriceMode || !isForex ? 'Stop Loss trigger price (SL)' : 'Stop Loss distance (pips)';
+            if (targetLabel) targetLabel.textContent = enabled ? 'Take Profit amount ($ P&L)' : explicitPriceMode || !isForex ? 'Take Profit trigger price (TP)' : 'Take Profit distance (pips)';
             if (help) {
                 help.textContent = enabled
                     ? 'Enter loss and profit amounts'
-                    : isForex ? 'Off: enter pip distances' : 'Off: enter trigger prices';
+                    : isForex && !explicitPriceMode ? 'Off: enter pip distances' : 'Off: enter trigger prices';
             }
-            if (stopInput) stopInput.placeholder = enabled ? 'Loss amount ($)' : isForex ? 'Pips' : 'Trigger price';
-            if (targetInput) targetInput.placeholder = enabled ? 'Profit amount ($)' : isForex ? 'Pips' : 'Trigger price';
+            if (stopInput) stopInput.placeholder = enabled ? 'Loss amount ($)' : isForex && !explicitPriceMode ? 'Pips' : 'Trigger price';
+            if (targetInput) targetInput.placeholder = enabled ? 'Profit amount ($)' : isForex && !explicitPriceMode ? 'Pips' : 'Trigger price';
+            renderChartTradeOverlays(displayedOpenTrades);
         }
 
         function getClientForexQuoteToUsdRate(quoteCurrency) {
@@ -2448,6 +2960,7 @@ let connectedWallet = null;
                 }
             }
             updateAvailableBalanceLabel(marginInput);
+            renderChartTradeOverlays(displayedOpenTrades);
         }
 
         function setOrderSizeFromMarginPercent(value) {
@@ -7994,7 +8507,12 @@ let connectedWallet = null;
             try {
                 const response = await walletFetch(`/api/trades/active?account_id=${encodeURIComponent(accountId)}&wallet=${encodeURIComponent(connectedWallet)}`);
                 const data = await response.json();
-                const trades = data.trades || [];
+                if (!response.ok) {
+                    console.warn('Unable to check pending limit fills:', data?.error || `HTTP ${response.status}`);
+                    return;
+                }
+                notifyCancelledLimitOrders(accountId, data?.cancelled_orders);
+                const trades = Array.isArray(data?.trades) ? data.trades : [];
                 const filledLimits = trades.filter(trade =>
                     trade.symbol === selectedSymbol && trade.status === 'OPEN' && trade.order_type === 'LIMIT' &&
                     displayedOpenTrades.some(previous => previous.id === trade.id && previous.status === 'PENDING')
@@ -8159,12 +8677,34 @@ let connectedWallet = null;
                 if (tbody) tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: #6b7280; padding: 24px;">No open positions for a failed or permanently locked account.</td></tr>';
                 return;
             }
-            const res = await walletFetch(`/api/trades/active?account_id=${encodeURIComponent(accountId)}&wallet=${encodeURIComponent(connectedWallet)}`);
-            const data = await res.json();
+            let data;
+            try {
+                const res = await walletFetch(`/api/trades/active?account_id=${encodeURIComponent(accountId)}&wallet=${encodeURIComponent(connectedWallet)}`);
+                data = await res.json();
+                if (!res.ok) {
+                    if (String(selectedAccountId) === String(accountId)) {
+                        setTradeFeedback(data?.error || `Unable to load trades (HTTP ${res.status}).`);
+                    }
+                    return;
+                }
+                if (!Array.isArray(data?.trades)) {
+                    if (String(selectedAccountId) === String(accountId)) {
+                        setTradeFeedback('Unable to load trades: the server returned an invalid trades list.');
+                    }
+                    return;
+                }
+            } catch (error) {
+                if (String(selectedAccountId) === String(accountId)) {
+                    setTradeFeedback(error.message || 'Unable to load trades.');
+                }
+                return;
+            }
+            if (!tradeExecutionInProgress) notifyCancelledLimitOrders(accountId, data.cancelled_orders);
+            if (!tradeExecutionInProgress) notifyCopyActionFailures(accountId, data.copy_actions);
             const tbody = document.getElementById('open-trades-list');
             if (!tbody) return;
             tbody.innerHTML = '';
-            displayedOpenTrades = data.trades || [];
+            displayedOpenTrades = data.trades;
             const isLimitMode = document.getElementById('order-type')?.value === 'LIMIT';
             const visibleTrades = displayedOpenTrades.filter(trade =>
                 trade.status === (isLimitMode ? 'PENDING' : 'OPEN')
@@ -8185,6 +8725,8 @@ let connectedWallet = null;
                 : `$${formatOpenTradeValue(value)}`;
             visibleTrades.forEach(trd => {
                 const currentPrice = trd.current_price || currentLivePrice || trd.entry_price;
+                const units = Number(trd.remaining_units ?? trd.units);
+                const margin = Number(trd.remaining_size_usd ?? trd.size_usd);
                 const priceDiff = trd.side === 'BUY' ? (currentPrice - trd.entry_price) : (trd.entry_price - currentPrice);
                 const tradeMarket = findConfiguredMarket(trd.symbol);
                 const isForex = trd.market_type === 'FOREX';
@@ -8193,15 +8735,14 @@ let connectedWallet = null;
                     ? 0
                     : Number.isFinite(Number(trd.live_pnl))
                         ? Number(trd.live_pnl)
-                        : priceDiff * trd.units * quoteToUsdRate;
+                        : priceDiff * units * quoteToUsdRate;
                 const pnlColor = pnl >= 0 ? '#34d399' : '#ef4444';
                 const leverageDisplay = isForex
                     ? `${Number(trd.lot_size).toFixed(2)} lots · ${trd.leverage || 1}x`
                     : trd.leverage && trd.leverage > 1 ? `${trd.leverage}x Perp` : '1x Spot';
-                const margin = Number(trd.size_usd);
                 const notional = isForex
-                    ? Number(trd.units) * Number(trd.entry_price) * quoteToUsdRate
-                    : Number(trd.units) * Number(trd.entry_price);
+                    ? units * Number(trd.entry_price) * quoteToUsdRate
+                    : units * Number(trd.entry_price);
                 const stop = trd.sl_tp_mode === 'amount' ? trd.sl_amount : trd.sl;
                 const target = trd.sl_tp_mode === 'amount' ? trd.tp_amount : trd.tp;
                 const pricePrecision = isForex ? (tradeMarket?.quote_currency === 'JPY' ? 3 : 5) : 0;
@@ -8214,12 +8755,16 @@ let connectedWallet = null;
                     minimumFractionDigits: pricePrecision,
                     maximumFractionDigits: pricePrecision
                 });
-                const stopDisplay = isForex && stop != null
+                const stopDisplay = isForex && trd.sl_tp_mode === 'pips' && stop != null
                     ? `${(Math.abs(Number(trd.entry_price) - Number(stop)) / Number(tradeMarket?.pip_size)).toFixed(1)} pips`
-                    : formatProtectionValue(stop);
-                const targetDisplay = isForex && target != null
+                    : isForex && trd.sl_tp_mode === 'price' && stop != null
+                        ? Number(stop).toLocaleString(undefined, { minimumFractionDigits: pricePrecision, maximumFractionDigits: pricePrecision })
+                        : formatProtectionValue(stop);
+                const targetDisplay = isForex && trd.sl_tp_mode === 'pips' && target != null
                     ? `${(Math.abs(Number(target) - Number(trd.entry_price)) / Number(tradeMarket?.pip_size)).toFixed(1)} pips`
-                    : formatProtectionValue(target);
+                    : isForex && trd.sl_tp_mode === 'price' && target != null
+                        ? Number(target).toLocaleString(undefined, { minimumFractionDigits: pricePrecision, maximumFractionDigits: pricePrecision })
+                        : formatProtectionValue(target);
 
                 tbody.innerHTML += `
                     <tr>
@@ -8252,7 +8797,8 @@ let connectedWallet = null;
                 const quoteToUsdRate = trade.market_type === 'FOREX'
                     ? getClientForexQuoteToUsdRate(tradeMarket?.quote_currency)
                     : 1;
-                const pnl = priceDiff * Number(trade.units) * quoteToUsdRate;
+                const pnl = Number(trade.pnl || 0)
+                    + priceDiff * Number(trade.remaining_units ?? trade.units) * quoteToUsdRate;
                 if (!Number.isFinite(pnl)) continue;
                 const pnlCell = Array.from(tbody.querySelectorAll('[data-trade-pnl]'))
                     .find(cell => cell.dataset.tradePnl === trade.id);
@@ -8262,7 +8808,23 @@ let connectedWallet = null;
             }
         }
 
-        async function executeTrade(side) {
+        async function executeTrade(side, confirmLimit = false) {
+            const orderType = document.getElementById('order-type')?.value || 'MARKET';
+            if (orderType === 'LIMIT' && !confirmLimit) {
+                pendingLimitDraftSide = side;
+                document.getElementById('order-buy-button')?.classList.toggle('is-preview-selected', side === 'BUY');
+                document.getElementById('order-sell-button')?.classList.toggle('is-preview-selected', side === 'SELL');
+                const previewActions = document.getElementById('limit-order-preview-actions');
+                if (previewActions) previewActions.hidden = false;
+                const previewStatus = document.getElementById('limit-order-preview-status');
+                if (previewStatus) previewStatus.textContent = `Review the ${side === 'BUY' ? 'Buy' : 'Sell'} Limit lines and estimated SL/TP P&L on the chart. Drag a handle to adjust before placing.`;
+                renderChartTradeOverlays(displayedOpenTrades);
+                return;
+            }
+            if (orderType === 'LIMIT' && pendingLimitDraftSide !== side) {
+                setTradeFeedback('The selected order side changed. Preview the intended side again before placing it.');
+                return;
+            }
             if (tradeExecutionInProgress) return;
             if (walletSoftLocked) {
                 setTradeFeedback('New trades are disabled for this wallet. Re-sign each active wallet session; closing existing positions remains available.');
@@ -8272,7 +8834,6 @@ let connectedWallet = null;
             const symbol = document.getElementById('order-symbol').value;
             const selectedMarket = marketsData.find(market => market.symbol === symbol);
             const isForex = selectedMarket?.asset_class === 'FOREX';
-            const orderType = document.getElementById('order-type')?.value || 'MARKET';
             const price = parseFloat(document.getElementById('order-price').value) || currentLivePrice;
             const enteredSize = parseFloat(document.getElementById('order-size-usd').value);
             const leverage = parseInt(document.getElementById('order-leverage').value) || 1;
@@ -8337,21 +8898,36 @@ let connectedWallet = null;
                         trigger_price: orderType === 'LIMIT' ? price : null,
                         sl: amountMode ? null : sl,
                         tp: amountMode ? null : tp,
-                        sl_tp_mode: amountMode ? 'amount' : isForex ? 'pips' : 'price',
+                        sl_tp_mode: amountMode ? 'amount' : isForex && !draftUsesPriceStops ? 'pips' : 'price',
                         sl_amount: amountMode ? sl : null,
                         tp_amount: amountMode ? tp : null
                     })
                 });
                 const data = await res.json();
                 if (data.success) {
+                    if (orderType === 'LIMIT') {
+                        pendingLimitDraftSide = null;
+                        draftUsesPriceStops = false;
+                        const previewActions = document.getElementById('limit-order-preview-actions');
+                        if (previewActions) previewActions.hidden = true;
+                        document.getElementById('order-buy-button')?.classList.remove('is-preview-selected');
+                        document.getElementById('order-sell-button')?.classList.remove('is-preview-selected');
+                    }
                     const resultPrice = Number(data.execution_price ?? price).toLocaleString(undefined, { maximumFractionDigits: 8 });
+                    const nettingSummary = data.netted_units
+                        ? data.units > 0
+                            ? ` Netted ${Number(data.netted_units).toPrecision(4)} opposing units; ${Number(data.units).toPrecision(4)} units remain.`
+                            : ` Netted ${Number(data.netted_units).toPrecision(4)} opposing units; no position remains.`
+                        : '';
                     if (data.status === 'PENDING' && !data.copy_results) {
                         const triggerText = Number(price).toLocaleString(undefined, { maximumFractionDigits: 8 });
                         setTradeFeedback(`Limit order queued at ${triggerText}; waiting for the market to reach the trigger.`);
                     } else if (orderType === 'LIMIT' && data.status === 'OPEN' && !data.copy_results) {
-                        setTradeFeedback(`Limit order filled at ${resultPrice}.`);
+                        setTradeFeedback(`Limit order filled at ${resultPrice}.${nettingSummary}`);
                     } else if (orderType === 'MARKET' && !data.copy_results) {
-                        setTradeFeedback(`Market order opened at ${resultPrice}.`);
+                        setTradeFeedback(data.status === 'CLOSED'
+                            ? `Market order fully netted at ${resultPrice}.${nettingSummary}`
+                            : `Market order filled at ${resultPrice}.${nettingSummary}`);
                     }
                     if (data.copy_results) {
                         const succeeded = data.copy_results.filter(result => result.success).length;
@@ -8360,9 +8936,13 @@ let connectedWallet = null;
                         const copySummary = failed.length
                             ? ` ${orderLabel}; ${succeeded} follower(s) copied, ${failed.length} failed: ${failed.map(result => `${result.account_id}: ${result.error}`).join(' ')}`
                             : ` ${data.status === 'PENDING' ? 'Limit order copied' : 'Order copied'} to all ${succeeded} follower account(s).`;
-                        setTradeFeedback(data.copy_error
-                            ? `${data.copy_error}${copySummary}`
-                            : copySummary.trim());
+                        const message = data.copy_error
+                            ? `${data.copy_error}${copySummary}${nettingSummary}`
+                            : `${copySummary.trim()}${nettingSummary}`;
+                        failed.forEach(result => {
+                            if (result.action_id) notifiedCopyActionFailures.add(`${result.account_id}:${result.action_id}`);
+                        });
+                        setCopyActionFeedback(message, failed);
                     } else if (data.copy_error) {
                         setTradeFeedback(data.copy_error);
                     }
@@ -8401,9 +8981,13 @@ let connectedWallet = null;
                             : `Trade closed. The account remains locked due to ${limitName}.`);
                     } else if (Array.isArray(data.copy_close_results)) {
                         const failedCopies = data.copy_close_results.filter(result => !result.success);
-                        setTradeFeedback(failedCopies.length
+                        const message = failedCopies.length
                             ? `Leader position closed; ${failedCopies.length} copied follower position(s) could not be closed.`
-                            : `Leader position closed with ${data.copy_close_results.length} copied follower position(s).`);
+                            : `Leader position closed with ${data.copy_close_results.length} copied follower position(s).`;
+                        failedCopies.forEach(result => {
+                            if (result.action_id) notifiedCopyActionFailures.add(`${result.account_id}:${result.action_id}`);
+                        });
+                        setCopyActionFeedback(message, failedCopies);
                     } else if (data.copy_close_error) {
                         setTradeFeedback(data.copy_close_error);
                     }

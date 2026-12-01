@@ -118,9 +118,10 @@ test('trading terminal displays spot stats and puts account selection first in t
   assert.match(appHtml, /id="market-ticker-track" class="market-ticker-track"/);
   assert.match(appJs, /function initializeMarketPriceTicker\(\)/);
   assert.match(appJs, /market\.source === 'BINANCE_SPOT'/);
-  assert.match(appJs, /new EventSource/);
   assert.match(appJs, /\/api\/market-data\/stream/);
-  assert.match(appJs, /applyMarketDataQuote\(JSON\.parse\(event\.data\)\)/);
+  assert.match(appJs, /new AbortController\(\)/);
+  assert.match(appJs, /response\.body\.getReader\(\)/);
+  assert.match(appJs, /applyMarketDataQuote\(JSON\.parse\(data\)\)/);
   const liveQuoteHandler = appJs.slice(appJs.indexOf('function applyMarketDataQuote'), appJs.indexOf('function startPricePolling'));
   assert.match(liveQuoteHandler, /updateLiveMarketChart\(market\.pair, price, publishTime\)/);
   assert.match(appJs, /update\.priceChangePercent/);
@@ -139,7 +140,8 @@ test('trading terminal displays spot stats and puts account selection first in t
     'chart-high-24h', 'chart-low-24h', 'chart-volume-24h'
   ]) assert.match(appHtml, new RegExp(`id="${id}"`));
   assert.match(appJs, /function renderChartMarketStats\(ticker\)/);
-  assert.match(appJs, /api\.binance\.com\/api\/v3\/ticker\/24hr/);
+  assert.match(serverJs, /app\.get\('\/api\/market-data\/stream'/);
+  assert.match(marketDataProvidersJs, /endpoint: 'wss:\/\/stream\.binance\.com:9443'/);
   assert.match(appJs, /ticker\.highPrice/);
   assert.match(appJs, /ticker\.lowPrice/);
   assert.match(appJs, /ticker\.quoteVolume/);
@@ -548,10 +550,11 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
 
 test('open positions show margin and notional separately and refresh PnL with live quotes', () => {
   assert.match(appHtml, /<th>Margin \/ Notional \(\$\)<\/th>/);
-  assert.match(appJs, /const notional = Number\(trd\.units\) \* Number\(trd\.entry_price\)/);
+  assert.match(appJs, /const notional = isForex\s+\? units \* Number\(trd\.entry_price\) \* quoteToUsdRate\s+: units \* Number\(trd\.entry_price\)/);
   assert.match(appJs, /function updateDisplayedOpenTradePnls\(currentPrice\)/);
-  assert.match(appJs, /updateDisplayedOpenTradePnls\(currentLivePrice\)/);
-  assert.match(appJs, /setInterval\(\(\) => fetchPrice\(pair, type, source, generation\), 1000\)/);
+  assert.match(appJs, /updateDisplayedOpenTradePnls\(price\)/);
+  assert.match(appJs, /function connectMarketDataStream\(\)/);
+  assert.match(appJs, /monitorClientStops\(\)/);
 });
 
 test('mobile navigation has readable, touch-sized links and accessible expanded state', () => {
@@ -741,7 +744,7 @@ test('live market PnL feeds server-side risk checks and active trade responses',
   assert.match(serverJs, /getLiveRiskBalance\(account, allTrades, pricesBySymbol, quoteRatesBySymbol\)/);
   assert.match(serverJs, /setInterval\(checkLiveRiskLimits, 5000\)/);
   assert.match(serverJs, /risk_balance: getRiskBalance\(liveAccount\)/);
-  assert.match(serverJs, /getTradeMargin\(trade\) \+ pnl/);
+  assert.match(serverJs, /getTradeMargin\(currentTrade\) \+ pnl/);
   assert.match(serverJs, /WHERE id = \? AND status = \?/);
   assert.match(serverJs, /function unlockExpiredDllAccounts/);
   assert.match(serverJs, /a\.lock_reason IN \('DLL', 'MLL'\)/);
@@ -754,7 +757,11 @@ test('open trades use whole-dollar values and display submitted dollar SL/TP amo
   assert.match(appJs, /const formatOpenTradeValue = value => Number\(value\)\.toLocaleString\(undefined, \{ maximumFractionDigits: 0 \}\)/);
   assert.match(appJs, /const stop = trd\.sl_tp_mode === 'amount' \? trd\.sl_amount : trd\.sl/);
   assert.match(appJs, /const target = trd\.sl_tp_mode === 'amount' \? trd\.tp_amount : trd\.tp/);
-  assert.match(appJs, /SL: \$\{formatProtectionValue\(stop\)\} \/ TP: \$\{formatProtectionValue\(target\)\}/);
+  assert.match(appJs, /const stopDisplay = isForex && trd\.sl_tp_mode === 'pips' && stop != null/);
+  assert.match(appJs, /const targetDisplay = isForex && trd\.sl_tp_mode === 'pips' && target != null/);
+  assert.match(appJs, /isForex && trd\.sl_tp_mode === 'price' && stop != null/);
+  assert.match(appJs, /isForex && trd\.sl_tp_mode === 'price' && target != null/);
+  assert.match(appJs, /SL: \$\{stopDisplay\} \/ TP: \$\{targetDisplay\}/);
   assert.match(appJs, /pnl\.toLocaleString\(undefined, \{ maximumFractionDigits: 0 \}\)/);
   assert.match(appCss, /#open-trades-list \.open-trade-value \{ white-space: nowrap; \}/);
 });
@@ -788,14 +795,23 @@ test('market charts and prices use Binance and Bitget data with trade overlays',
   assert.doesNotMatch(appJs, /api\.binance\.com\/api\/v3\/ticker\/24hr|api\.bitget\.com\/api\/v2\/mix\/market\/ticker/);
   assert.match(appJs, /connectMarketDataStream\(\)/);
   assert.match(serverJs, /app\.get\('\/api\/market-data\/stream'/);
-  assert.match(marketDataProvidersJs, /https:\/\/api\.binance\.com\/api\/v3\/ticker\/price\?symbol=/);
+  assert.match(marketDataProvidersJs, /endpoint: 'wss:\/\/stream\.binance\.com:9443'/);
+  assert.match(marketDataProvidersJs, /endpoint: 'wss:\/\/fstream\.binance\.com'/);
   assert.match(marketDataProvidersJs, /https:\/\/api\.bitget\.com\/api\/v2\/mix\/market\/ticker\?productType=USDT-FUTURES&symbol=/);
   assert.match(appJs, /https:\/\/api\.bitget\.com\/api\/v2\/mix\/market\/candles\?productType=USDT-FUTURES/);
   assert.match(appJs, /https:\/\/api\.binance\.com\/api\/v3\/klines\?symbol=/);
   assert.match(appJs, /https:\/\/fapi\.binance\.com\/fapi\/v1\/klines\?symbol=/);
   assert.match(appJs, /function renderChartTradeOverlays\(trades\)/);
-  assert.match(appJs, /liveMarketCandleSeries\.createPriceLine/);
+  assert.match(appJs, /function createTradeOverlayLine/);
+  assert.match(appJs, /function setupLiveChartTradeOverlays/);
+  assert.match(appJs, /data-trade-field/);
+  assert.match(appJs, /\$\{caption\} \$\{formatTradeOverlayPnl\(pnl\)\}/);
+  assert.match(appJs, /function tradeOverlayWhileDragging\(trade\)/);
+  assert.doesNotMatch(appJs, /liveMarketCandleSeries\.createPriceLine/);
   assert.match(appJs, /liveMarketCandleSeries\.setMarkers/);
+  assert.match(appHtml, /id="confirm-limit-order"/);
+  assert.match(appJs, /isLimit \? 'Preview Sell Limit'/);
+  assert.match(appJs, /walletFetch\('\/api\/trades\/update'/);
   assert.doesNotMatch(appHtml, /Open trades: entry, SL &amp; TP levels/);
   assert.match(marketDataProvidersJs, /payload\.code !== '00000'/);
   assert.match(marketDataProvidersJs, /ticker\?\.symbol !== market\.pair/);
@@ -976,7 +992,7 @@ test('trade actions reuse the signed wallet session and do not show modal succes
 test('Forex order execution can resolve quote-to-USD conversion outside the metrics function', () => {
   const helperStart = appJs.indexOf('function getClientForexQuoteToUsdRate(');
   const metricsStart = appJs.indexOf('function calculateMetrics() {');
-  const executeStart = appJs.indexOf('async function executeTrade(side) {');
+  const executeStart = appJs.indexOf('async function executeTrade(side, confirmLimit = false) {');
   const executeEnd = appJs.indexOf('async function closeTrade(', executeStart);
   assert.ok(helperStart >= 0 && helperStart < metricsStart);
   assert.match(appJs.slice(executeStart, executeEnd), /getClientForexQuoteToUsdRate\(selectedMarket\.quote_currency\)/);
@@ -997,8 +1013,8 @@ test('Forex leverage scales exposure and checks required margin, not notional', 
   assert.match(appJs, /const lotSize = isForex \? enteredSize \* leverage : null/);
   assert.match(appJs, /const sizeUsd = isForex \? marginUsed : enteredSize/);
   assert.match(appJs, /sizeUsd > activeAccount\.current_balance/);
-  assert.match(serverJs, /if \(!isForex && requestedMargin > account\.current_balance\)/);
-  assert.match(serverJs, /if \(margin > account\.current_balance\)/);
+  assert.match(serverJs, /WHERE id = \? AND \(current_balance >= \? OR \? = 0\)/);
+  assert.match(serverJs, /\[reserveMargin, accountId, reserveMargin, reserveMargin, accountId\]/);
   assert.match(serverJs, /calculateForexMargin\(lotSize, executionPrice, leverage/);
 });
 
