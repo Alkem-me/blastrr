@@ -31,16 +31,21 @@ test('BD officers see effective referral rates without commission write access',
   assert.doesNotMatch(appHtml, /id="bd-referral-pct-input"/);
 });
 
-test('staff work locations cap Support and BD at two IP addresses and block unapproved locations', () => {
+test('staff wallets are not IP-restricted and shared staff/trader IPs only alert admins', () => {
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS staff_work_ips/);
-  assert.match(databaseJs, /CREATE TRIGGER IF NOT EXISTS staff_work_ips_max_two/);
-  assert.match(databaseJs, /COUNT\(\*\)[\s\S]*?\) >= 2/);
-  assert.match(serverJs, /function enforceStaffWorkIp\(/);
-  assert.match(serverJs, /enforceStaffWorkIpAtLogin/);
-  assert.match(serverJs, /enforceStaffWorkIp\(req\.walletAddress, req\.ip \|\| 'unknown', false/);
-  assert.match(serverJs, /staff_ip_access_attempts/);
-  assert.match(serverJs, /no more than two approved work IP addresses/);
-  assert.match(appHtml, /maximum of two locations per staff wallet/);
+  assert.doesNotMatch(serverJs, /function enforceStaffWorkIp\(/);
+  assert.doesNotMatch(serverJs, /enforceStaffWorkIpAtLogin/);
+  assert.doesNotMatch(serverJs, /staff-work-ips\/action/);
+  assert.match(serverJs, /guardSupportStaffAccess\(req\.walletAddress, req, res, next\)/);
+  assert.match(serverJs, /function getWalletActivityClassification/);
+  assert.match(serverJs, /function recordStaffTraderIpOverlap/);
+  assert.match(serverJs, /is_trader/);
+  assert.match(serverJs, /STAFF_TRADER_IP_OVERLAP/);
+  assert.match(serverJs, /No automatic action was taken/);
+  assert.match(serverJs, /app\.get\('\/api\/admin\/staff-ip-alerts', requireWalletSession, requireAdminSession/);
+  assert.match(appHtml, /These alerts are informational only; no automatic restriction is applied/);
+  assert.match(appJs, /loadAdminStaffIpAlerts\(\)/);
+  assert.match(appJs, /adminStaffIpAlertsLoaded = false/);
 });
 
 test('creator notes and messages are private, with admin oversight and read-only public creators', () => {
