@@ -4917,6 +4917,93 @@ function getBusinessDevelopmentAssignment(officerWallet, creatorWallet, callback
   );
 }
 
+function getBusinessDevelopmentInviteOfficer(inviteCode, creatorWallet, callback) {
+  if (!inviteCode) return callback(null, null);
+  if (!/^BD-[A-F0-9]{16}$/.test(inviteCode)) {
+    const error = new Error('This Business Development invitation link is no longer valid.');
+    return callback(error, null, 400);
+  }
+
+  db.get(
+    'SELECT officer_wallet FROM business_development_invite_codes WHERE code = ?',
+    [inviteCode],
+    (inviteErr, invite) => {
+      if (inviteErr) return callback(inviteErr, null, 500);
+      if (!invite) {
+        const error = new Error('This Business Development invitation link is no longer valid.');
+        return callback(error, null, 400);
+      }
+
+      const officerWallet = invite.officer_wallet;
+      const officerPredicate = getWalletAddressPredicate('wallet_address', officerWallet);
+      db.get(
+        `SELECT 1 FROM business_development_staff
+         WHERE ${officerPredicate} AND active = 1
+         UNION ALL
+         SELECT 1 FROM custom_staff_assignments a
+         JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+         JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+         WHERE ${getWalletAddressPredicate('a.wallet_address', officerWallet)} AND a.active = 1
+         LIMIT 1`,
+        [officerWallet, officerWallet],
+        (activeErr, activeOfficer) => {
+          if (activeErr) return callback(activeErr, null, 500);
+          if (!activeOfficer) {
+            const error = new Error('This Business Development invitation link is no longer valid.');
+            return callback(error, null, 400);
+          }
+
+          db.get(
+            `SELECT officer_wallet FROM business_development_creator_assignments
+             WHERE ${getWalletAddressPredicate('creator_wallet', creatorWallet)}`,
+            [creatorWallet],
+            (assignmentErr, assignment) => {
+              if (assignmentErr) return callback(assignmentErr, null, 500);
+              const isSameOfficer = assignment && (
+                getWalletType(assignment.officer_wallet) === 'SOLANA'
+                  ? assignment.officer_wallet === officerWallet
+                  : assignment.officer_wallet.toLowerCase() === officerWallet.toLowerCase()
+              );
+              if (assignment && !isSameOfficer) {
+                const error = new Error('This wallet already has a different Business Development contact.');
+                return callback(error, null, 409);
+              }
+              callback(null, officerWallet);
+            }
+          );
+        }
+      );
+    }
+  );
+}
+
+function assignBusinessDevelopmentCreatorFromInvite(creatorWallet, officerWallet, callback) {
+  db.run(
+    `INSERT OR IGNORE INTO business_development_creator_assignments
+     (creator_wallet, officer_wallet, assigned_by) VALUES (?, ?, ?)`,
+    [creatorWallet, officerWallet, officerWallet],
+    insertErr => {
+      if (insertErr) return callback(insertErr, 500);
+      db.get(
+        `SELECT officer_wallet FROM business_development_creator_assignments
+         WHERE ${getWalletAddressPredicate('creator_wallet', creatorWallet)}`,
+        [creatorWallet],
+        (findErr, assignment) => {
+          if (findErr) return callback(findErr, 500);
+          if (!assignment) return callback(new Error('Creator assignment could not be confirmed.'), 500);
+          const isSameOfficer = getWalletType(assignment.officer_wallet) === 'SOLANA'
+            ? assignment.officer_wallet === officerWallet
+            : assignment.officer_wallet.toLowerCase() === officerWallet.toLowerCase();
+          if (!isSameOfficer) {
+            return callback(new Error('This wallet already has a different Business Development contact.'), 409);
+          }
+          callback(null);
+        }
+      );
+    }
+  );
+}
+
 function ensureBusinessDevelopmentConversation(creatorWallet, officerWallet, callback) {
   const creatorPredicate = getWalletAddressPredicate('creator_wallet', creatorWallet);
   const officerPredicate = getWalletAddressPredicate('officer_wallet', officerWallet);
@@ -6017,42 +6104,12 @@ app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res
     return res.status(400).json({ error: "Username must be 3-24 letters, numbers, or underscores; promo codes must be 4-20 letters, numbers, underscores, or hyphens." });
   }
 
-  const checkInvite = callback => {
-    if (!bdInviteCode) return callback(null, null);
-    db.get(
-      `SELECT c.officer_wallet FROM business_development_invite_codes c
-       WHERE UPPER(c.code) = ?
-         AND (
-           EXISTS (SELECT 1 FROM business_development_staff staff
-                   WHERE LOWER(staff.wallet_address) = LOWER(c.officer_wallet) AND staff.active = 1)
-           OR EXISTS (
-             SELECT 1 FROM custom_staff_assignments a
-             JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
-             JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
-             WHERE LOWER(a.wallet_address) = LOWER(c.officer_wallet) AND a.active = 1
-           )
-         )`,
-      [bdInviteCode],
-      (inviteErr, invite) => {
-        if (inviteErr) return res.status(500).json({ error: 'Unable to verify the creator invitation code.' });
-        if (!invite) return res.status(400).json({ error: 'This Business Development invitation link is no longer valid.' });
-        db.get(
-          `SELECT officer_wallet FROM business_development_creator_assignments
-           WHERE LOWER(creator_wallet) = LOWER(?)`,
-          [wallet],
-          (assignmentErr, assignment) => {
-            if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
-            if (assignment && assignment.officer_wallet.toLowerCase() !== invite.officer_wallet.toLowerCase()) {
-              return res.status(409).json({ error: 'This wallet already has a different Business Development contact.' });
-            }
-            callback(null, invite.officer_wallet);
-          }
-        );
-      }
-    );
-  };
-  checkInvite((inviteErr, officerWallet) => {
-    if (inviteErr) return;
+  getBusinessDevelopmentInviteOfficer(bdInviteCode, wallet, (inviteErr, officerWallet, inviteStatus) => {
+    if (inviteErr) {
+      return res.status(inviteStatus || 500).json({
+        error: inviteStatus === 500 ? 'Unable to verify the creator invitation code.' : inviteErr.message
+      });
+    }
     db.get(
       `SELECT * FROM users WHERE (LOWER(username) = ? OR UPPER(discount_code) = ?) AND LOWER(wallet_address) != LOWER(?)`,
       [cleanUsername, cleanCode, wallet],
@@ -6075,15 +6132,16 @@ app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res
           err2 => {
             if (err2) return res.status(400).json({ error: "Failed to update profile." });
             if (!officerWallet) return res.json({ success: true, message: "Profile updated successfully." });
-            db.run(
-              `INSERT OR IGNORE INTO business_development_creator_assignments
-               (creator_wallet, officer_wallet, assigned_by) VALUES (?, ?, ?)`,
-              [wallet, officerWallet, officerWallet],
-              assignmentInsertErr => {
-                if (assignmentInsertErr) return res.status(500).json({ error: 'Profile saved, but the Business Development invitation could not be recorded.' });
-                res.json({ success: true, message: "Profile updated and Business Development contact assigned." });
+            assignBusinessDevelopmentCreatorFromInvite(wallet, officerWallet, (assignmentErr, assignmentStatus) => {
+              if (assignmentErr) {
+                return res.status(assignmentStatus || 500).json({
+                  error: assignmentStatus === 409
+                    ? 'Profile saved, but this wallet already has a different Business Development contact.'
+                    : 'Profile saved, but the Business Development invitation could not be recorded.'
+                });
               }
-            );
+              res.json({ success: true, message: "Profile updated and Business Development contact assigned." });
+            });
           }
         );
       }
@@ -6093,6 +6151,12 @@ app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res
 
 app.post('/api/user/creator-application', sensitiveLimiter, requireTradeSignature, (req, res) => {
   const wallet = req.walletAddress;
+  const bdInviteCode = typeof req.body?.bd_invite_code === 'string'
+    ? req.body.bd_invite_code.trim().toUpperCase()
+    : '';
+  if (bdInviteCode && !/^BD-[A-F0-9]{16}$/.test(bdInviteCode)) {
+    return res.status(400).json({ error: 'This Business Development invitation link is no longer valid.' });
+  }
   const linkFields = ['x_url', 'youtube_url', 'tiktok_url', 'instagram_url', 'twitch_url', 'discord_url', 'website_url'];
   const links = {};
   for (const field of linkFields) {
@@ -6122,31 +6186,49 @@ app.post('/api/user/creator-application', sensitiveLimiter, requireTradeSignatur
     return res.status(400).json({ error: 'Choose a community size and answer both questions in 10 to 1,000 characters.' });
   }
 
-  db.run(
-    `INSERT INTO creator_applications
-      (wallet_address, x_url, youtube_url, tiktok_url, instagram_url, twitch_url, discord_url, website_url,
-       community_size, community_description, creator_motivation, status, updated_at, reviewed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', CURRENT_TIMESTAMP, NULL)
-     ON CONFLICT(wallet_address) DO UPDATE SET
-       x_url = excluded.x_url,
-       youtube_url = excluded.youtube_url,
-       tiktok_url = excluded.tiktok_url,
-       instagram_url = excluded.instagram_url,
-       twitch_url = excluded.twitch_url,
-       discord_url = excluded.discord_url,
-       website_url = excluded.website_url,
-       community_size = excluded.community_size,
-       community_description = excluded.community_description,
-       creator_motivation = excluded.creator_motivation,
-       status = 'PENDING',
-       updated_at = CURRENT_TIMESTAMP,
-       reviewed_at = NULL`,
-    [wallet, ...linkFields.map(field => links[field]), communitySize, communityDescription, creatorMotivation],
-    err => {
-      if (err) return res.status(500).json({ error: 'Unable to save creator application.' });
-      res.json({ success: true, status: 'PENDING' });
+  getBusinessDevelopmentInviteOfficer(bdInviteCode, wallet, (inviteErr, officerWallet, inviteStatus) => {
+    if (inviteErr) {
+      return res.status(inviteStatus || 500).json({
+        error: inviteStatus === 500 ? 'Unable to verify the creator invitation code.' : inviteErr.message
+      });
     }
-  );
+
+    db.run(
+      `INSERT INTO creator_applications
+        (wallet_address, x_url, youtube_url, tiktok_url, instagram_url, twitch_url, discord_url, website_url,
+         community_size, community_description, creator_motivation, status, updated_at, reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', CURRENT_TIMESTAMP, NULL)
+       ON CONFLICT(wallet_address) DO UPDATE SET
+         x_url = excluded.x_url,
+         youtube_url = excluded.youtube_url,
+         tiktok_url = excluded.tiktok_url,
+         instagram_url = excluded.instagram_url,
+         twitch_url = excluded.twitch_url,
+         discord_url = excluded.discord_url,
+         website_url = excluded.website_url,
+         community_size = excluded.community_size,
+         community_description = excluded.community_description,
+         creator_motivation = excluded.creator_motivation,
+         status = 'PENDING',
+         updated_at = CURRENT_TIMESTAMP,
+         reviewed_at = NULL`,
+      [wallet, ...linkFields.map(field => links[field]), communitySize, communityDescription, creatorMotivation],
+      err => {
+        if (err) return res.status(500).json({ error: 'Unable to save creator application.' });
+        if (!officerWallet) return res.json({ success: true, status: 'PENDING' });
+        assignBusinessDevelopmentCreatorFromInvite(wallet, officerWallet, (assignmentErr, assignmentStatus) => {
+          if (assignmentErr) {
+            return res.status(assignmentStatus || 500).json({
+              error: assignmentStatus === 409
+                ? 'Application saved, but this wallet already has a different Business Development contact.'
+                : 'Application saved, but the Business Development invitation could not be recorded.'
+            });
+          }
+          res.json({ success: true, status: 'PENDING', business_development_contact_assigned: true });
+        });
+      }
+    );
+  });
 });
 
 app.post('/api/admin/creator-applications/list', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {

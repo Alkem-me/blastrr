@@ -555,6 +555,8 @@ let connectedWallet = null;
 
         window.addEventListener('DOMContentLoaded', async () => {
             document.body.classList.toggle('trading-console-active', document.getElementById('tradeView')?.classList.contains('active'));
+            const creatorInviteNotice = document.getElementById('creator-onboarding-invite-notice');
+            if (creatorInviteNotice) creatorInviteNotice.hidden = !getCreatorOnboardingInviteCode();
             setupStaffShiftControls();
             setupStaffActivityReviewControls();
             await loadMaintenanceStatus();
@@ -4160,6 +4162,26 @@ let connectedWallet = null;
             if (panelId === 'profile-achievements-panel' && connectedWallet) loadWithdrawalCertificates();
         }
 
+        function getCreatorOnboardingInviteCode() {
+            const code = new URLSearchParams(window.location.search).get('bd')?.trim().toUpperCase() || '';
+            return /^BD-[A-F0-9]{16}$/.test(code) ? code : '';
+        }
+
+        function openCreatorOnboardingFromInvite(navigate = false) {
+            if (!getCreatorOnboardingInviteCode()) return false;
+            if (navigate) {
+                switchView('profileView');
+                switchProfileSection('profile-creator-panel');
+            }
+            const intro = document.getElementById('creator-application-intro');
+            const form = document.getElementById('creator-application-form');
+            const startButton = document.getElementById('creator-application-start');
+            if (intro) intro.hidden = true;
+            if (startButton) startButton.hidden = true;
+            if (form) form.hidden = false;
+            return true;
+        }
+
         function battlePassLevelForXp(xp) {
             return Math.min(12, Math.floor(Math.max(0, Number(xp) || 0) / 10000));
         }
@@ -5730,6 +5752,11 @@ let connectedWallet = null;
             loadUserTickets(connectedWallet);
             loadBattlePass();
             if (accountsLoaded && userAccounts.length === 0) switchView('buyView');
+            if (getCreatorOnboardingInviteCode()) {
+                switchView('profileView');
+                switchProfileSection('profile-creator-panel');
+                openCreatorOnboardingFromInvite();
+            }
         }
 
         function unlockDashboard() {
@@ -8362,7 +8389,12 @@ let connectedWallet = null;
                 if (!response.ok) throw new Error(data.error || 'Unable to load Business Development workspace.');
                 renderBusinessDevelopmentPresence(data.presence);
                 const inviteLink = document.getElementById('bd-invite-link');
-                if (inviteLink) inviteLink.value = `${window.location.origin}/?bd=${encodeURIComponent(data.invite_code)}`;
+                if (inviteLink) {
+                    const onboardingUrl = new URL('/', window.location.origin);
+                    onboardingUrl.searchParams.set('bd', data.invite_code);
+                    onboardingUrl.searchParams.set('onboarding', 'creator');
+                    inviteLink.value = onboardingUrl.toString();
+                }
                 const activityContainer = document.getElementById('bd-activity-list');
                 if (activityContainer) {
                     activityContainer.innerHTML = data.activity?.length
@@ -11115,6 +11147,7 @@ let connectedWallet = null;
             form.hidden = true;
             const feedback = document.getElementById('creator-application-feedback');
             if (feedback) feedback.textContent = '';
+            if (getCreatorOnboardingInviteCode()) openCreatorOnboardingFromInvite();
         }
 
         async function submitCreatorApplication(event) {
@@ -11145,6 +11178,7 @@ let connectedWallet = null;
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         ...authorization,
+                        bd_invite_code: getCreatorOnboardingInviteCode(),
                         x_url: document.getElementById('creator-x-url').value.trim(),
                         youtube_url: document.getElementById('creator-youtube-url').value.trim(),
                         tiktok_url: document.getElementById('creator-tiktok-url').value.trim(),

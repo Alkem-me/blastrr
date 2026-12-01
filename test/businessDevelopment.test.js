@@ -66,3 +66,28 @@ test('BD and approved creators can request promo accounts for admin review', () 
   assert.match(appHtml, /Request free promo accounts/);
   assert.match(appHtml, /id="admin-bd-promo-requests"/);
 });
+
+test('BD invite links open creator onboarding and assign the signed-in creator through a server-validated code', () => {
+  assert.match(databaseJs, /business_development_invite_codes \([\s\S]*officer_wallet TEXT PRIMARY KEY,[\s\S]*code TEXT NOT NULL UNIQUE/);
+  assert.match(serverJs, /function getBusinessDevelopmentInviteOfficer\(inviteCode, creatorWallet, callback\)/);
+  assert.match(serverJs, /WHERE code = \?/);
+  assert.match(serverJs, /business_development_staff[\s\S]*active = 1/);
+  assert.match(serverJs, /custom_staff_role_views v[\s\S]*view_key = 'business_development'/);
+  assert.match(serverJs, /already has a different Business Development contact/);
+  assert.match(serverJs, /function assignBusinessDevelopmentCreatorFromInvite/);
+  assert.match(serverJs, /getBusinessDevelopmentInviteOfficer\(bdInviteCode, wallet/);
+  assert.match(serverJs, /assignBusinessDevelopmentCreatorFromInvite\(wallet, officerWallet/);
+  assert.match(serverJs, /app\.post\('\/api\/user\/creator-application', sensitiveLimiter, requireTradeSignature/);
+  assert.match(serverJs, /assignBusinessDevelopmentCreatorFromInvite\(wallet, officerWallet/);
+  const creatorApplicationRoute = serverJs.slice(
+    serverJs.indexOf("app.post('/api/user/creator-application'"),
+    serverJs.indexOf("app.post('/api/admin/creator-applications/list'")
+  );
+  assert.match(creatorApplicationRoute, /getBusinessDevelopmentInviteOfficer\(bdInviteCode, wallet/);
+  assert.doesNotMatch(creatorApplicationRoute, /req\.body\.officer_wallet/);
+  assert.match(appJs, /searchParams\.set\('onboarding', 'creator'\)/);
+  assert.match(appJs, /openCreatorOnboardingFromInvite/);
+  assert.match(appJs, /bd_invite_code: getCreatorOnboardingInviteCode\(\)/);
+  assert.match(appHtml, /creator-onboarding-invite-notice/);
+  assert.match(appHtml, /submitting this form assigns your Business Development contact/);
+});
