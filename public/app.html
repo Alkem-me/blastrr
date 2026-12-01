@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="/css/app.css?v=20261201-trading-controls">
+    <link rel="stylesheet" href="/css/app.css?v=20261201-chart-toolbar">
 </head>
 <body class="auth-locked trading-console-active">
     <section id="wallet-login-gate" class="wallet-login-gate" aria-labelledby="wallet-login-title">
@@ -208,17 +208,6 @@
                         <button id="market-watchlist-toggle" class="console-market-watchlist-toggle" type="button" aria-controls="market-watchlist" aria-expanded="true" aria-label="Hide markets sidebar" title="Hide markets sidebar">
                             <span id="market-watchlist-toggle-label">Hide markets</span>
                         </button>
-                        <label class="console-chart-timeframe">
-                            <span>Time</span>
-                            <select id="chart-timeframe" aria-label="Chart interval">
-                                <option value="1m">1m</option>
-                                <option value="5m" selected>5m</option>
-                                <option value="15m">15m</option>
-                                <option value="1h">1h</option>
-                                <option value="4h">4h</option>
-                                <option value="1d">1d</option>
-                            </select>
-                        </label>
                         <div class="console-market-modes" role="group" aria-label="Market class">
                             <button type="button" class="is-active" data-trade-market-mode="CRYPTO" onclick="switchTradingMarketMode('CRYPTO')">Crypto</button>
                             <button type="button" data-trade-market-mode="FOREX" onclick="switchTradingMarketMode('FOREX')">Forex</button>
@@ -234,6 +223,15 @@
                                 <span id="chart-pair-label" class="chart-pair-label">BTC/USD</span>
                             </div>
                             <div class="chart-controls" aria-label="Chart controls">
+                                <label class="chart-control-label" for="chart-timeframe">Interval</label>
+                                <select id="chart-timeframe" class="chart-control-select" aria-label="Chart interval">
+                                    <option value="1m">1m</option>
+                                    <option value="5m" selected>5m</option>
+                                    <option value="15m">15m</option>
+                                    <option value="1h">1h</option>
+                                    <option value="4h">4h</option>
+                                    <option value="1d">1d</option>
+                                </select>
                                 <label class="chart-control-label" for="chart-indicator-select">Indicators</label>
                                 <select id="chart-indicator-select" class="chart-control-select" aria-label="Select chart indicator">
                                     <option value="">Choose an indicator</option>
