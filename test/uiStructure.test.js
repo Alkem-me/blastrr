@@ -216,7 +216,7 @@ test('trading terminal keeps market status and chart controls on one line withou
 });
 
 test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
-  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261201-trading-controls"/);
+  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261201-chart-toolbar"/);
   assert.match(appHtml, /<body class="auth-locked trading-console-active">/);
   assert.match(appHtml, /src="\/js\/app\.js\?v=20261201-trading-controls"/);
   assert.match(appHtml, /class="console-navigation"/);
@@ -225,11 +225,11 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.match(appHtml, /href="faq\.html"/);
   assert.match(appHtml, /id="console-admin-nav-item"[^>]*hidden/);
   assert.match(appHtml, /id="console-support-nav-item"[^>]*hidden/);
-  assert.match(appHtml, /class="console-chart-timeframe"[\s\S]*?<select id="chart-timeframe" aria-label="Chart interval">[\s\S]*?<option value="5m" selected>5m<\/option>[\s\S]*?<option value="1d">1d<\/option>/);
-  const toolbarActionsStart = appHtml.indexOf('<div class="console-toolbar-actions">');
-  const timeframeControlStart = appHtml.indexOf('<label class="console-chart-timeframe">');
-  const marketModesStart = appHtml.indexOf('<div class="console-market-modes"', toolbarActionsStart);
-  assert.ok(toolbarActionsStart < timeframeControlStart && timeframeControlStart < marketModesStart);
+  assert.match(appHtml, /<select id="chart-timeframe" class="chart-control-select" aria-label="Chart interval">[\s\S]*?<option value="5m" selected>5m<\/option>[\s\S]*?<option value="1d">1d<\/option>/);
+  const chartControlsStart = appHtml.indexOf('<div class="chart-controls"');
+  const timeframeControlStart = appHtml.indexOf('<select id="chart-timeframe"');
+  const indicatorControlStart = appHtml.indexOf('<select id="chart-indicator-select"');
+  assert.ok(chartControlsStart < timeframeControlStart && timeframeControlStart < indicatorControlStart);
   assert.match(appHtml, /class="chart-display-layout"[\s\S]*?id="chart-drawing-toolbar"[\s\S]*?id="tradingview-widget-container"/);
   assert.match(appHtml, /id="market-watchlist-toggle"[^>]*aria-controls="market-watchlist"[^>]*aria-expanded="true"/);
   assert.match(appHtml, /id="market-watchlist" class="card market-watchlist"/);
@@ -245,8 +245,7 @@ test('trading console matches the reference layout with a chart toolbar, market 
   assert.match(appJs, /setAttribute\('aria-expanded', String\(expanded\)\)/);
   assert.match(appJs, /getElementById\('chart-timeframe'\)\?\.addEventListener\('change', reloadLiveMarketChart\)/);
   assert.match(appJs, /'1d': \{ seconds: 86400, binance: '1d', bitget: '1D' \}/);
-  assert.match(appCss, /@media \(max-width: 600px\)[\s\S]*?\.console-toolbar-actions \{ flex-wrap: nowrap; gap: 5px; \}/);
-  assert.match(appCss, /@media \(max-width: 600px\)[\s\S]*?\.console-chart-timeframe > span \{ display: inline; font-size: 8px; \}/);
+  assert.match(appCss, /@media \(max-width: 600px\)[\s\S]*?#tradeView #chart-timeframe \{ width: 72px; \}/);
   assert.match(appCss, /#tradeView\.market-watchlist-collapsed \.trade-grid\s*\{[^}]*grid-template-areas:\s*"chart ticket"/);
   assert.match(appCss, /#tradeView\.market-watchlist-collapsed \.market-watchlist\s*\{\s*display:\s*none;\s*\}/);
   assert.match(appCss, /\.market-watchlist-list\s*\{[^}]*flex:\s*1 1 auto[^}]*overflow-y:\s*auto[^}]*padding-inline-end:\s*12px[^}]*scrollbar-gutter:\s*stable/);

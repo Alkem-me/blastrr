@@ -755,6 +755,7 @@
         .chart-controls > * { flex: 0 0 auto; }
         .chart-control-select, .chart-indicator-add { min-height: 26px; padding: 3px 7px; border: 1px solid rgba(180, 190, 200, 0.16); border-radius: 6px; background: #0a0c0e; color: #cbd5e1; font: inherit; font-size: 10px; }
         .chart-control-select { cursor: pointer; }
+        #chart-timeframe { width: 82px; }
         #chart-indicator-select { width: 148px; }
         .chart-indicator-add { cursor: pointer; color: #ddd6fe; }
         .chart-refresh-button { min-height: 26px; padding: 4px 8px !important; font-size: 10px !important; white-space: nowrap; }
@@ -3023,44 +3024,6 @@
         .market-watchlist-change.is-positive { color: #65d8ae; }
         .market-watchlist-change.is-negative { color: #ef8191; }
         .market-watchlist-empty { margin: 0; padding: 16px 8px; color: #8a8e97; font-size: 11px; text-align: center; }
-        .console-chart-timeframe {
-            display: inline-flex;
-            align-items: center;
-            gap: 7px;
-            min-height: 35px;
-            padding: 0 10px;
-            border-left: 1px solid rgba(180, 190, 200, 0.12);
-            border-right: 1px solid rgba(180, 190, 200, 0.12);
-            color: #858992;
-            font-size: 9px;
-            font-weight: 700;
-        }
-        .console-chart-timeframe select {
-            width: 82px;
-            min-height: 29px;
-            padding: 4px 22px 4px 7px;
-            border: 1px solid rgba(180, 190, 200, 0.18);
-            border-radius: 6px;
-            background: #101114;
-            background-image:
-                linear-gradient(45deg, transparent 50%, #a6a8af 50%),
-                linear-gradient(135deg, #a6a8af 50%, transparent 50%);
-            background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
-            background-repeat: no-repeat;
-            background-size: 4px 4px;
-            color: #e4e4e7;
-            color-scheme: dark;
-            font: inherit;
-            font-size: 10px;
-            cursor: pointer;
-            appearance: none;
-            -webkit-appearance: none;
-        }
-        .console-chart-timeframe select:focus-visible {
-            outline: 2px solid #c4b5fd;
-            outline-offset: 2px;
-        }
-        .console-chart-timeframe select option { background: #101114; color: #e4e4e7; }
         .chart-display-layout {
             display: grid;
             grid-template-columns: 36px minmax(0, 1fr);
@@ -3182,9 +3145,6 @@
             .console-toolbar-actions { flex-wrap: nowrap; gap: 5px; }
             .console-market-watchlist-toggle { padding-right: 7px; padding-left: 7px; }
             .console-market-modes button { padding-right: 8px; padding-left: 8px; }
-            .console-chart-timeframe { min-height: 31px; gap: 3px; padding: 0; border: 0; }
-            .console-chart-timeframe > span { display: inline; font-size: 8px; }
-            .console-chart-timeframe select { width: 72px; min-height: 31px; padding-right: 20px; padding-left: 6px; }
             .console-simulated-badge { display: none; }
             #tradeView .trade-grid { gap: 5px; padding: 5px; }
             #tradeView .card { padding: 10px; border-radius: 8px; }
@@ -3192,6 +3152,7 @@
             #tradeView .chart-card-heading { align-items: flex-start; flex-direction: column; }
             #tradeView .chart-controls { justify-content: flex-start; width: 100%; }
             #tradeView .chart-control-label { display: none; }
+            #tradeView #chart-timeframe { width: 72px; }
             #tradeView #chart-indicator-select { width: 132px; }
             #tradeView .chart-market-bar { grid-template-columns: repeat(3, minmax(90px, 1fr)); overflow-x: auto; }
             #tradeView .chart-market-stat { padding: 4px 6px; }
