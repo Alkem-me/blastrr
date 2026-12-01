@@ -167,6 +167,34 @@ let connectedWallet = null;
         let maintenanceMessage = '';
         let currentWalletIsAdmin = false;
         let currentWalletIsSupport = false;
+        let currentWalletIsBusinessDevelopment = false;
+        let currentCustomStaffRole = null;
+        let currentWalletCanReviewStaffActivity = false;
+        let staffShiftState = null;
+        let staffShiftDashboardData = null;
+        let staffShiftHeartbeatTimer = null;
+        let staffShiftHeartbeatInProgress = false;
+        let staffShiftInteractionHandlerRegistered = false;
+        let lastStaffInAppInteractionAt = Date.now();
+        let staffInactiveReminderShown = false;
+        let staffCalendarMonth = (() => {
+            const now = new Date();
+            return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+        })();
+        let staffCalendarSelectedDay = '';
+        let staffCalendarData = null;
+        let staffReviewCalendarMonth = (() => {
+            const now = new Date();
+            return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+        })();
+        let staffReviewCalendarSelectedDay = '';
+        let staffReviewCalendarData = null;
+        let adminStaffRoles = [];
+        let businessDevelopmentHeartbeatTimer = null;
+        let businessDevelopmentCreators = [];
+        let businessDevelopmentSelectedCreator = null;
+        let adminBusinessDevelopmentConversationId = null;
+        let adminBusinessDevelopmentCreatorWallet = null;
         const maintenanceViewPages = {
             tradeView: 'trade',
             accountsView: 'accounts',
@@ -527,6 +555,8 @@ let connectedWallet = null;
 
         window.addEventListener('DOMContentLoaded', async () => {
             document.body.classList.toggle('trading-console-active', document.getElementById('tradeView')?.classList.contains('active'));
+            setupStaffShiftControls();
+            setupStaffActivityReviewControls();
             await loadMaintenanceStatus();
             setInterval(loadMaintenanceStatus, 30000);
             updatePaymentAssetOptions();
@@ -3145,7 +3175,25 @@ let connectedWallet = null;
                 lockDashboard();
                 return;
             }
-            if (currentWalletIsSupport && !currentWalletIsAdmin) viewId = 'supportStaffView';
+            if (!currentCustomStaffRole && currentWalletIsSupport && !currentWalletIsAdmin) viewId = 'supportStaffView';
+            if (!currentCustomStaffRole && currentWalletIsBusinessDevelopment && !currentWalletIsAdmin) viewId = 'businessDevelopmentView';
+            if (currentCustomStaffRole && !currentWalletIsAdmin) {
+                const canOpenSupport = currentCustomStaffRole.views.some(view => ['support_tickets', 'support_reviews'].includes(view));
+                const canOpenBusinessDevelopment = currentCustomStaffRole.views.includes('business_development');
+                const canReviewStaffActivity = currentCustomStaffRole.views.includes('staff_activity');
+                const allowedViews = [
+                    canOpenSupport && 'supportStaffView',
+                    canOpenBusinessDevelopment && 'businessDevelopmentView',
+                    canReviewStaffActivity && 'staffActivityView'
+                ].filter(Boolean);
+                if (!allowedViews.includes(viewId)) {
+                    viewId = canOpenSupport
+                        ? 'supportStaffView'
+                        : canOpenBusinessDevelopment
+                            ? 'businessDevelopmentView'
+                            : 'staffActivityView';
+                }
+            }
             const requestedViewId = viewId;
             const pageId = maintenanceViewPages[viewId];
             if (pageId && maintenanceStatuses[pageId] && !currentWalletIsAdmin) {
@@ -3182,7 +3230,7 @@ let connectedWallet = null;
                 loadAdminPlans();
                 loadAdminTickets();
                 loadAdminReviews();
-                loadAdminSupportStaff();
+                loadAdminStaffRoles();
                 if (document.getElementById('admin-creators-panel')?.hidden === false) {
                     loadAdminCreatorApplications();
                     loadAdminPromoManagement();
@@ -3192,6 +3240,12 @@ let connectedWallet = null;
             }
             else if (viewId === 'supportStaffView') {
                 switchSupportStaffSection('tickets');
+            }
+            else if (viewId === 'businessDevelopmentView') {
+                loadBusinessDevelopmentWorkspace();
+            }
+            else if (viewId === 'staffActivityView') {
+                loadStaffActivityReview();
             }
             else if (viewId === 'leaderboardView') loadLeaderboard(currentLeaderboardMode);
             else if (viewId === 'accountsView' && connectedWallet) loadUserAccounts(connectedWallet);
@@ -3254,6 +3308,7 @@ let connectedWallet = null;
             if (panelId === 'admin-creators-panel') {
                 loadAdminCreatorApplications();
                 loadAdminPromoManagement();
+                loadAdminBusinessDevelopment();
             }
             if (panelId === 'admin-support-inbox-panel') loadAdminTickets();
             if (panelId === 'admin-battlepass-panel') loadAdminBattlePass();
@@ -3274,8 +3329,795 @@ let connectedWallet = null;
             if (consoleSupportNav) consoleSupportNav.hidden = !enabled;
         }
 
+        function setBusinessDevelopmentWorkspace(enabled) {
+            document.body.classList.toggle('business-development-mode', enabled);
+            const nav = document.getElementById('business-development-nav-item');
+            const view = document.getElementById('businessDevelopmentView');
+            if (nav) nav.hidden = !enabled;
+            if (view) view.hidden = !enabled;
+            const adminNav = document.getElementById('admin-nav-item');
+            const supportNav = document.getElementById('support-nav-item');
+            if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
+            if (supportNav) supportNav.hidden = !currentWalletIsSupport;
+            const consoleAdminNav = document.getElementById('console-admin-nav-item');
+            const consoleSupportNav = document.getElementById('console-support-nav-item');
+            const consoleBusinessDevelopmentNav = document.getElementById('console-business-development-nav-item');
+            if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
+            if (consoleSupportNav) consoleSupportNav.hidden = !currentWalletIsSupport;
+            if (consoleBusinessDevelopmentNav) consoleBusinessDevelopmentNav.hidden = !enabled;
+        }
+
+        function setCustomStaffWorkspace(role) {
+            currentCustomStaffRole = role && Array.isArray(role.views) ? role : null;
+            const enabled = Boolean(currentCustomStaffRole);
+            document.body.classList.toggle('custom-staff-mode', enabled);
+            const views = new Set(currentCustomStaffRole?.views || []);
+            const canOpenSupport = enabled
+                ? views.has('support_tickets') || views.has('support_reviews')
+                : currentWalletIsSupport;
+            const canOpenBusinessDevelopment = enabled
+                ? views.has('business_development')
+                : currentWalletIsBusinessDevelopment;
+            const supportNav = document.getElementById('support-nav-item');
+            const supportView = document.getElementById('supportStaffView');
+            const businessDevelopmentNav = document.getElementById('business-development-nav-item');
+            const businessDevelopmentView = document.getElementById('businessDevelopmentView');
+            const staffActivityNav = document.getElementById('staff-activity-nav-item');
+            const staffActivityView = document.getElementById('staffActivityView');
+            const consoleSupportNav = document.getElementById('console-support-nav-item');
+            const consoleBusinessDevelopmentNav = document.getElementById('console-business-development-nav-item');
+            const consoleStaffActivityNav = document.getElementById('console-staff-activity-nav-item');
+            if (supportNav) supportNav.hidden = !canOpenSupport;
+            if (supportView) supportView.hidden = !canOpenSupport;
+            if (businessDevelopmentNav) businessDevelopmentNav.hidden = !canOpenBusinessDevelopment;
+            if (businessDevelopmentView) businessDevelopmentView.hidden = !canOpenBusinessDevelopment;
+            if (staffActivityNav) staffActivityNav.hidden = !(enabled && views.has('staff_activity')) && !currentWalletIsAdmin;
+            if (staffActivityView) staffActivityView.hidden = !(enabled && views.has('staff_activity')) && !currentWalletIsAdmin;
+            if (consoleSupportNav) consoleSupportNav.hidden = !canOpenSupport;
+            if (consoleBusinessDevelopmentNav) consoleBusinessDevelopmentNav.hidden = !canOpenBusinessDevelopment;
+            if (consoleStaffActivityNav) consoleStaffActivityNav.hidden = !(enabled && views.has('staff_activity')) && !currentWalletIsAdmin;
+            const ticketsTab = document.getElementById('support-staff-tickets-tab');
+            const reviewsTab = document.getElementById('support-staff-reviews-tab');
+            const ticketsPanel = document.getElementById('support-staff-tickets-panel');
+            const reviewsPanel = document.getElementById('support-staff-reviews-panel');
+            if (ticketsTab) ticketsTab.hidden = enabled && !views.has('support_tickets');
+            if (reviewsTab) reviewsTab.hidden = enabled && !views.has('support_reviews');
+            if (ticketsPanel && (!enabled || views.has('support_tickets'))) ticketsPanel.hidden = false;
+            if (reviewsPanel && (!enabled || views.has('support_reviews'))) reviewsPanel.hidden = false;
+            const adminNav = document.getElementById('admin-nav-item');
+            if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
+            const consoleAdminNav = document.getElementById('console-admin-nav-item');
+            if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
+        }
+
+        function setStaffShiftWorkspace(enabled, canReviewActivity) {
+            const banner = document.getElementById('staff-shift-banner');
+            const activityNav = document.getElementById('staff-activity-nav-item');
+            const activityView = document.getElementById('staffActivityView');
+            const consoleActivityNav = document.getElementById('console-staff-activity-nav-item');
+            const showActivity = Boolean(currentWalletIsAdmin || canReviewActivity);
+            if (banner) banner.hidden = !enabled;
+            if (activityNav) activityNav.hidden = !showActivity;
+            if (activityView) activityView.hidden = !showActivity;
+            if (consoleActivityNav) consoleActivityNav.hidden = !showActivity;
+            if (enabled) {
+                loadCurrentStaffShift();
+                loadStaffCalendar();
+                if (!staffShiftHeartbeatTimer) {
+                    registerStaffShiftInteractions();
+                    staffShiftHeartbeatTimer = setInterval(() => {
+                        checkStaffInactivityReminder();
+                        sendStaffShiftHeartbeat();
+                    }, 30000);
+                }
+            } else {
+                clearInterval(staffShiftHeartbeatTimer);
+                staffShiftHeartbeatTimer = null;
+                staffShiftState = null;
+            }
+        }
+
+        function setupStaffShiftControls() {
+            const startButton = document.getElementById('staff-shift-start');
+            const endButton = document.getElementById('staff-shift-end');
+            const presenceButton = document.getElementById('staff-shift-presence');
+            const dialog = document.getElementById('staff-shift-start-dialog');
+            const checkbox = document.getElementById('staff-shift-agreement-checkbox');
+            const acceptButton = document.getElementById('staff-shift-agreement-submit');
+            startButton?.addEventListener('click', () => {
+                const feedback = document.getElementById('staff-shift-start-feedback');
+                if (feedback) feedback.textContent = '';
+                if (checkbox) checkbox.checked = false;
+                if (acceptButton) acceptButton.disabled = true;
+                dialog?.showModal();
+            });
+            checkbox?.addEventListener('change', () => {
+                if (acceptButton) acceptButton.disabled = !checkbox.checked;
+            });
+            acceptButton?.addEventListener('click', async () => {
+                const feedback = document.getElementById('staff-shift-start-feedback');
+                try {
+                    acceptButton.disabled = true;
+                    const response = await walletFetch('/api/staff/shift/start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            accepted: checkbox?.checked === true,
+                            agreement_version: staffShiftAgreementVersion
+                        })
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Unable to start your shift.');
+                    dialog?.close();
+                    staffShiftState = data.shift;
+                    renderStaffShiftBanner({ shift: data.shift, minimum_active_percent: data.shift?.target_active_percent });
+                    await loadCurrentStaffShift();
+                } catch (error) {
+                    if (feedback) feedback.textContent = error.message;
+                } finally {
+                    if (acceptButton) acceptButton.disabled = !checkbox?.checked;
+                }
+            });
+            endButton?.addEventListener('click', async () => {
+                const feedback = document.getElementById('staff-shift-start-feedback');
+                try {
+                    const response = await walletFetch('/api/staff/shift/end', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ active: getStaffInAppActivityState() })
+                    });
+                    const data = await response.json();
+                    if (!response.ok) {
+                        if (data.shift) renderStaffShiftBanner({ shift: data.shift });
+                        throw new Error(data.error || 'Unable to end your shift.');
+                    }
+                    await loadCurrentStaffShift();
+                    if (feedback) feedback.textContent = 'Shift ended.';
+                } catch (error) {
+                    if (feedback) feedback.textContent = error.message;
+                }
+            });
+            presenceButton?.addEventListener('click', async () => {
+                const nextPresence = staffShiftState?.presence_status === 'ON_BREAK' ? 'WORKING' : 'ON_BREAK';
+                try {
+                    const response = await walletFetch('/api/staff/shift/presence', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ presence_status: nextPresence })
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Unable to update work status.');
+                    staffShiftState = data.shift;
+                    renderStaffShiftBanner({ shift: data.shift });
+                    showStaffShiftToast(nextPresence === 'ON_BREAK' ? 'Your status is now On break.' : 'Your status is now Working.');
+                } catch (error) {
+                    const feedback = document.getElementById('staff-shift-start-feedback');
+                    if (feedback) feedback.textContent = error.message;
+                }
+            });
+            document.getElementById('staff-shift-pending-notes')?.addEventListener('submit', async event => {
+                const form = event.target.closest('[data-staff-hour-note]');
+                if (!form) return;
+                event.preventDefault();
+                const feedback = document.getElementById('staff-shift-start-feedback');
+                const submit = form.querySelector('button[type="submit"]');
+                try {
+                    submit.disabled = true;
+                    const response = await walletFetch('/api/staff/shift/justify', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            hour_index: Number(form.dataset.hourIndex),
+                            justification: form.querySelector('textarea')?.value || ''
+                        })
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Unable to save the hourly note.');
+                    staffShiftState = data.shift;
+                    renderStaffShiftBanner({ shift: data.shift });
+                    if (feedback) feedback.textContent = 'Hourly explanation saved.';
+                } catch (error) {
+                    if (feedback) feedback.textContent = error.message;
+                } finally {
+                    if (submit) submit.disabled = false;
+                }
+            });
+            document.getElementById('staff-calendar-previous')?.addEventListener('click', () => changeStaffCalendarMonth(-1));
+            document.getElementById('staff-calendar-next')?.addEventListener('click', () => changeStaffCalendarMonth(1));
+            document.getElementById('staff-work-calendar-grid')?.addEventListener('click', event => {
+                const dayButton = event.target.closest('[data-staff-calendar-day]');
+                if (!dayButton) return;
+                staffCalendarSelectedDay = dayButton.dataset.staffCalendarDay;
+                renderStaffCalendar(staffCalendarData, 'staff');
+            });
+            document.getElementById('staff-daily-entry-form')?.addEventListener('submit', async event => {
+                event.preventDefault();
+                const feedback = document.getElementById('staff-daily-entry-feedback');
+                const selectedDate = staffCalendarSelectedDay;
+                const entryType = document.getElementById('staff-daily-entry-type')?.value;
+                const body = document.getElementById('staff-daily-entry-body')?.value.trim();
+                try {
+                    const response = await walletFetch('/api/staff/shift/daily-entry', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ day: selectedDate, entry_type: entryType, body })
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Unable to add this work entry.');
+                    document.getElementById('staff-daily-entry-body').value = '';
+                    if (feedback) feedback.textContent = entryType === 'TASK' ? 'Follow-up task added to your calendar.' : 'Work entry added.';
+                    await loadStaffCalendar();
+                } catch (error) {
+                    if (feedback) feedback.textContent = error.message;
+                }
+            });
+        }
+
+        let staffShiftAgreementVersion = '';
+        let staffShiftLastEncouragementBand = '';
+        let staffShiftLastEncouragementAt = 0;
+        let staffShiftLastSalesEncouragement = '';
+        let staffShiftLastSalesEncouragementAt = 0;
+
+        function registerStaffShiftInteractions() {
+            if (staffShiftInteractionHandlerRegistered) return;
+            staffShiftInteractionHandlerRegistered = true;
+            const markInteraction = () => {
+                lastStaffInAppInteractionAt = Date.now();
+                staffInactiveReminderShown = false;
+            };
+            ['pointerdown', 'keydown', 'click', 'scroll', 'touchstart'].forEach(eventName =>
+                document.addEventListener(eventName, markInteraction, { passive: true, capture: true })
+            );
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState !== 'visible') sendStaffShiftHeartbeat();
+                else {
+                    markInteraction();
+                    sendStaffShiftHeartbeat();
+                }
+            });
+        }
+
+        function getStaffInAppActivityState() {
+            return document.visibilityState === 'visible' &&
+                Date.now() - lastStaffInAppInteractionAt <= 5 * 60 * 1000;
+        }
+
+        function showStaffShiftToast(message) {
+            const toast = document.getElementById('staff-shift-toast');
+            if (!toast) return;
+            toast.textContent = message;
+            toast.hidden = false;
+            window.clearTimeout(toast.hideTimer);
+            toast.hideTimer = window.setTimeout(() => { toast.hidden = true; }, 10000);
+        }
+
+        function checkStaffInactivityReminder() {
+            if (!staffShiftState || staffShiftState.presence_status === 'ON_BREAK' ||
+                staffInactiveReminderShown || Date.now() - lastStaffInAppInteractionAt <= 5 * 60 * 1000) return;
+            staffInactiveReminderShown = true;
+            showStaffShiftToast('You have been inactive in Blastrr for over 5 minutes. If you are away from work, please mark your status as On break.');
+        }
+
+        async function sendStaffShiftHeartbeat() {
+            if (!staffShiftState || staffShiftHeartbeatInProgress || !walletSessionToken) return;
+            staffShiftHeartbeatInProgress = true;
+            try {
+                const response = await walletFetch('/api/staff/shift/heartbeat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ active: getStaffInAppActivityState() })
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    if (data.staff_shift_required) {
+                        staffShiftState = null;
+                        await loadCurrentStaffShift();
+                        return;
+                    }
+                    if (response.status !== 409) throw new Error(data.error || 'Unable to record activity.');
+                    return loadCurrentStaffShift();
+                }
+                staffShiftState = data.shift;
+                renderStaffShiftBanner({ ...staffShiftDashboardData, shift: data.shift });
+            } catch (error) {
+                console.error('Unable to record staff shift activity:', error);
+            } finally {
+                staffShiftHeartbeatInProgress = false;
+            }
+        }
+
+        async function loadCurrentStaffShift() {
+            if (!walletSessionToken || !(currentWalletIsSupport || currentWalletIsBusinessDevelopment || currentCustomStaffRole)) return;
+            try {
+                const response = await walletFetch('/api/staff/shift/current');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load current shift.');
+                staffShiftAgreementVersion = data.agreement_version;
+                staffShiftState = data.shift;
+                staffShiftDashboardData = data;
+                renderStaffShiftBanner(data);
+            } catch (error) {
+                const status = document.getElementById('staff-shift-status');
+                if (status) status.textContent = error.message;
+                console.error('Unable to load staff shift:', error);
+            }
+        }
+
+        function formatStaffDuration(seconds) {
+            const total = Math.max(0, Math.floor(Number(seconds) || 0));
+            const hours = Math.floor(total / 3600);
+            const minutes = Math.floor((total % 3600) / 60);
+            return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+        }
+
+        function maybeShowStaffEncouragement(shift) {
+            if (shift?.presence_status === 'ON_BREAK') return;
+            const percent = Number(shift?.active_percent);
+            if (!Number.isFinite(percent)) return;
+            const target = Number(shift.target_active_percent);
+            const difference = percent - target;
+            const band = difference <= 0 ? (difference >= -10 ? 'slightly-behind' : 'below-target') : difference >= 5 ? 'ahead' : 'on-target';
+            const now = Date.now();
+            if (band === 'on-target' || (band === staffShiftLastEncouragementBand && now - staffShiftLastEncouragementAt < 15 * 60 * 1000)) return;
+            staffShiftLastEncouragementBand = band;
+            staffShiftLastEncouragementAt = now;
+            const message = band === 'ahead'
+                ? 'Your in-app activity time is ahead of target—nice momentum. Remember this is a time indicator, not a measure of work quality.'
+                : band === 'slightly-behind'
+                    ? 'You are a little behind your activity-time target. Check the hourly meter; if a completed hour is below target, add context when prompted.'
+                    : 'Your in-app activity time is below target. Take a look at the hourly meter and add context for any completed hour below target.';
+            showStaffShiftToast(message);
+        }
+
+        function renderStaffShiftBanner(data) {
+            const shift = data.shift;
+            const status = document.getElementById('staff-shift-status');
+            const startButton = document.getElementById('staff-shift-start');
+            const presenceButton = document.getElementById('staff-shift-presence');
+            const endButton = document.getElementById('staff-shift-end');
+            const metrics = document.getElementById('staff-shift-metrics');
+            const hourMeter = document.getElementById('staff-shift-hour-meter');
+            const pendingNotes = document.getElementById('staff-shift-pending-notes');
+            if (!metrics || !status || !startButton || !presenceButton || !endButton || !hourMeter || !pendingNotes) return;
+            const periods = data.periods || {};
+            const active = Boolean(shift);
+            status.textContent = active
+                ? `${shift.presence_status === 'ON_BREAK' ? 'On break' : 'Working'} · Shift started ${new Date(Number(shift.started_at)).toLocaleString()} · target ${Number(shift.target_active_percent)}%`
+                : 'No active shift — start one before using your staff workspace.';
+            startButton.hidden = active;
+            presenceButton.hidden = !active;
+            presenceButton.textContent = shift?.presence_status === 'ON_BREAK' ? 'Resume working' : 'Mark as on break';
+            endButton.hidden = !active;
+            const shiftDurationSeconds = active
+                ? Math.max(Number(shift.total_seconds) || 0, Math.floor((Date.now() - Number(shift.started_at)) / 1000))
+                : 0;
+            const metric = (label, value) => `<article class="staff-shift-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`;
+            const metricValues = [
+                metric('Logged in this shift', active ? formatStaffDuration(shiftDurationSeconds) : 'Not started'),
+                metric('Active time · this shift', active ? formatStaffDuration(shift.active_seconds) : '—'),
+                metric('Inactive time · this shift', active ? formatStaffDuration(shift.inactive_seconds) : '—'),
+                metric('Activity rating · this shift', active && shift.active_percent !== null ? `${shift.active_percent}%` : '—'),
+                metric('Activity · last 7 days', periods.last_7_days?.active_percent === null || periods.last_7_days?.active_percent === undefined
+                    ? '—'
+                    : `${periods.last_7_days.active_percent}% · ${formatStaffDuration(periods.last_7_days.active_seconds)} active / ${formatStaffDuration(periods.last_7_days.inactive_seconds)} inactive`),
+                metric('Activity · last 30 days', periods.last_30_days?.active_percent === null || periods.last_30_days?.active_percent === undefined
+                    ? '—'
+                    : `${periods.last_30_days.active_percent}% · ${formatStaffDuration(periods.last_30_days.active_seconds)} active / ${formatStaffDuration(periods.last_30_days.inactive_seconds)} inactive`)
+            ];
+            const sales = data.sales || staffShiftDashboardData?.sales;
+            if (sales) {
+                const salesValue = metric => `${Number(metric?.count) || 0} sales · ${Number(metric?.value_usdt || 0).toFixed(2)} USDT`;
+                metricValues.push(
+                    thisMetric('Confirmed sales · today', salesValue(sales.daily)),
+                    thisMetric('Confirmed sales · 7 days', salesValue(sales.weekly)),
+                    thisMetric('Confirmed sales · 30 days', salesValue(sales.monthly)),
+                    thisMetric('Confirmed sales · all time', salesValue(sales.all_time)),
+                    thisMetric('Weekly sales trend', getStaffSalesTrend(sales.weekly, sales.prior_week)),
+                    thisMetric('30-day sales trend', getStaffSalesTrend(sales.monthly, sales.prior_month))
+                );
+            }
+            metrics.innerHTML = metricValues.join('');
+            if (active) {
+                const elapsedMs = Math.max(0, Date.now() - Number(shift.started_at));
+                const currentHourIndex = Math.floor(elapsedMs / (60 * 60 * 1000));
+                const hour = (shift.hours || []).find(item => Number(item.hour_index) === currentHourIndex);
+                const hourActive = Number(hour?.active_seconds) || 0;
+                const hourInactive = Number(hour?.inactive_seconds) || 0;
+                const hourTotal = hourActive + hourInactive;
+                const hourPercent = hour?.active_percent;
+                const width = Number.isFinite(Number(hourPercent)) ? Math.max(0, Math.min(100, Number(hourPercent))) : 0;
+                hourMeter.hidden = false;
+                hourMeter.innerHTML = `
+                    <div class="staff-shift-heading"><strong>Current hour activity: ${hourPercent === null || hourPercent === undefined ? 'Collecting activity' : `${hourPercent}%`}</strong><span class="support-note">${formatStaffDuration(hourActive)} active · ${formatStaffDuration(hourInactive)} inactive · target ${Number(shift.target_active_percent)}%</span></div>
+                    <div class="staff-shift-meter-track" role="meter" aria-label="Current hour active time" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}"><span class="staff-shift-meter-fill ${width < Number(shift.target_active_percent) ? 'below-target' : ''}" style="width:${width}%"></span></div>`;
+                const pending = shift.pending_hour_notes || [];
+                pendingNotes.innerHTML = pending.map(item => `
+                    <form class="staff-hour-note-form" data-staff-hour-note data-hour-index="${Number(item.hour_index)}">
+                        <strong>Hour ${Number(item.hour_index) + 1} was below the ${Number(shift.target_active_percent)}% activity-time target.</strong>
+                        <label for="staff-hour-note-${Number(item.hour_index)}">Add a brief note explaining this hour (10–1000 characters).</label>
+                        <textarea id="staff-hour-note-${Number(item.hour_index)}" minlength="10" maxlength="1000" required></textarea>
+                        <button class="btn-wallet" type="submit">Save explanation</button>
+                    </form>`).join('');
+                maybeShowStaffEncouragement(shift);
+                if (sales) maybeShowStaffSalesEncouragement(sales);
+            } else {
+                hourMeter.hidden = true;
+                hourMeter.innerHTML = '';
+                pendingNotes.innerHTML = '';
+                staffShiftLastEncouragementBand = '';
+            }
+
+            function thisMetric(label, value) {
+                return `<article class="staff-shift-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`;
+            }
+
+            function maybeShowStaffSalesEncouragement(sales) {
+                const dailyAhead = Number(sales.daily?.value_usdt) > Number(sales.prior_7_day_daily_average_usdt) &&
+                    Number(sales.daily?.count) > 0;
+                const weeklyAhead = Number(sales.weekly?.value_usdt) > Number(sales.prior_week?.value_usdt) &&
+                    Number(sales.weekly?.count) > 0;
+                const monthlyAhead = Number(sales.monthly?.value_usdt) > Number(sales.prior_month?.value_usdt) &&
+                    Number(sales.monthly?.count) > 0;
+                const weeklyBehind = Number(sales.prior_week?.count) > 0 &&
+                    Number(sales.weekly?.value_usdt) < Number(sales.prior_week?.value_usdt);
+                const monthlyBehind = Number(sales.prior_month?.count) > 0 &&
+                    Number(sales.monthly?.value_usdt) < Number(sales.prior_month?.value_usdt);
+                const band = monthlyAhead ? 'monthly-ahead'
+                    : weeklyAhead ? 'weekly-ahead'
+                        : dailyAhead ? 'daily-ahead'
+                            : monthlyBehind ? 'monthly-behind'
+                                : weeklyBehind ? 'weekly-behind'
+                                    : '';
+                if (!band) {
+                    staffShiftLastSalesEncouragement = '';
+                    return;
+                }
+                const now = Date.now();
+                if (band === staffShiftLastSalesEncouragement && now - staffShiftLastSalesEncouragementAt < 30 * 60 * 1000) return;
+                staffShiftLastSalesEncouragement = band;
+                staffShiftLastSalesEncouragementAt = now;
+                const [period, direction] = band.split('-');
+                showStaffShiftToast(direction === 'ahead'
+                    ? `Your ${period} confirmed sales are ahead of the previous period. Great work building your creator network—keep recording follow-ups and focusing on quality partnerships.`
+                    : `Your ${period} confirmed sales are below the previous period. Review planned follow-ups and keep building creator relationships; this is a trend comparison, not a configured sales quota.`);
+            }
+
+            function getStaffSalesTrend(current, previous) {
+                const currentValue = Number(current?.value_usdt) || 0;
+                const previousValue = Number(previous?.value_usdt) || 0;
+                if (!Number(previous?.count)) return currentValue ? 'First recorded sales' : 'No prior sales';
+                if (currentValue > previousValue) return 'Ahead of previous period';
+                if (currentValue < previousValue) return 'Behind previous period';
+                return 'Even with previous period';
+            }
+        }
+
+        function setupStaffActivityReviewControls() {
+            const targetForm = document.getElementById('staff-activity-target-form');
+            if (targetForm) targetForm.hidden = !currentWalletIsAdmin;
+            document.getElementById('staff-activity-refresh')?.addEventListener('click', loadStaffActivityReview);
+            document.getElementById('staff-activity-days')?.addEventListener('change', loadStaffActivityReview);
+            document.getElementById('staff-activity-employee')?.addEventListener('change', loadStaffActivityReview);
+            targetForm?.addEventListener('submit', async event => {
+                event.preventDefault();
+                const feedback = document.getElementById('staff-activity-feedback');
+                const targetForm = document.getElementById('staff-activity-target-form');
+                if (targetForm) targetForm.hidden = !currentWalletIsAdmin;
+                try {
+                    const response = await walletFetch('/api/admin/staff-shifts/settings', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            minimum_active_percent: Number(document.getElementById('staff-activity-target')?.value)
+                        })
+                    });
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || 'Unable to save activity target.');
+                    if (feedback) feedback.textContent = `Target saved at ${result.minimum_active_percent}%. New shifts will use this target.`;
+                    await loadStaffActivityReview();
+                } catch (error) {
+                    if (feedback) feedback.textContent = error.message;
+                }
+            });
+            document.getElementById('staff-review-calendar-previous')?.addEventListener('click', () => {
+                staffReviewCalendarMonth = shiftStaffCalendarMonth(staffReviewCalendarMonth, -1);
+                staffReviewCalendarSelectedDay = '';
+                loadStaffReviewCalendar();
+            });
+            document.getElementById('staff-review-calendar-next')?.addEventListener('click', () => {
+                staffReviewCalendarMonth = shiftStaffCalendarMonth(staffReviewCalendarMonth, 1);
+                staffReviewCalendarSelectedDay = '';
+                loadStaffReviewCalendar();
+            });
+            document.getElementById('staff-review-calendar-grid')?.addEventListener('click', event => {
+                const dayButton = event.target.closest('[data-staff-calendar-day]');
+                if (!dayButton) return;
+                staffReviewCalendarSelectedDay = dayButton.dataset.staffCalendarDay;
+                renderStaffCalendar(staffReviewCalendarData, 'review');
+            });
+        }
+
+        async function loadStaffActivityReview() {
+            if (!currentWalletCanReviewStaffActivity || !walletSessionToken) return;
+            const shiftsContainer = document.getElementById('staff-activity-shifts');
+            const eventsContainer = document.getElementById('staff-activity-events');
+            const feedback = document.getElementById('staff-activity-feedback');
+            const days = document.getElementById('staff-activity-days')?.value || '14';
+            const wallet = document.getElementById('staff-activity-employee')?.value || '';
+            try {
+                const query = new URLSearchParams({ days });
+                if (wallet) query.set('wallet', wallet);
+                const response = await walletFetch(`/api/admin/staff-shifts?${query}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load staff activity.');
+                const targetInput = document.getElementById('staff-activity-target');
+                if (targetInput && currentWalletIsAdmin) targetInput.value = String(data.minimum_active_percent);
+                const employeeSelect = document.getElementById('staff-activity-employee');
+                if (employeeSelect) {
+                    const selectedWallet = employeeSelect.value;
+                    const employees = new Map();
+                    [...(data.shifts || []).map(item => item.wallet_address), ...(data.events || []).map(item => item.wallet_address)]
+                        .forEach(address => employees.set(address.toLowerCase(), address));
+                    employeeSelect.innerHTML = '<option value="">All employees</option>' +
+                        [...employees.values()].map(address =>
+                            `<option value="${escapeHTML(address)}">${escapeHTML(address)}</option>`
+                        ).join('');
+                    if ([...employeeSelect.options].some(option => option.value.toLowerCase() === selectedWallet.toLowerCase())) {
+                        employeeSelect.value = selectedWallet;
+                    }
+                }
+                shiftsContainer.innerHTML = data.shifts?.length ? data.shifts.map(shift => `
+                    <article class="staff-activity-shift-card">
+                        <div class="staff-shift-heading">
+                            <strong>${escapeHTML(shift.wallet_address)} · ${escapeHTML(shift.staff_role)}</strong>
+                            <span class="support-note">${new Date(Number(shift.started_at)).toLocaleString()}${shift.ended_at ? ` – ${new Date(Number(shift.ended_at)).toLocaleString()}` : ' · Active now'}</span>
+                        </div>
+                        <div class="staff-shift-metrics">
+                            <article class="staff-shift-metric"><span>Active / inactive</span><strong>${formatStaffDuration(shift.active_seconds)} / ${formatStaffDuration(shift.inactive_seconds)}</strong></article>
+                            <article class="staff-shift-metric"><span>Shift activity / target</span><strong>${shift.active_percent === null ? '—' : `${shift.active_percent}%`} / ${Number(shift.target_active_percent)}%</strong></article>
+                            <article class="staff-shift-metric"><span>Agreement acknowledged</span><strong>${new Date(Number(shift.agreement_accepted_at)).toLocaleString()}</strong></article>
+                        </div>
+                        ${(shift.hours || []).map(hour => `
+                            <div class="support-ticket-card">
+                                <div><strong>Hour ${Number(hour.hour_index) + 1}: ${hour.active_percent === null ? 'No recorded time' : `${hour.active_percent}% active`}</strong>
+                                <p class="support-ticket-meta">${formatStaffDuration(hour.active_seconds)} active · ${formatStaffDuration(hour.inactive_seconds)} inactive</p>
+                                ${hour.justification ? `<p class="support-ticket-meta">Employee note: ${escapeHTML(hour.justification)}</p>` : hour.below_target ? '<p class="support-ticket-meta">No explanation submitted.</p>' : ''}</div>
+                            </div>`).join('')}
+                    </article>`).join('') : '<p class="account-chart-empty">No staff shifts in this period.</p>';
+                eventsContainer.innerHTML = data.events?.length ? data.events.map(item => `
+                    <li class="admin-operations-event staff-activity-event">
+                        <span>${new Date(Number(item.created_at)).toLocaleString()}</span>
+                        <div><strong>${escapeHTML(item.wallet_address)} · ${escapeHTML(item.staff_role)}</strong><small>${escapeHTML(item.action)}</small></div>
+                        <span>${item.response_status === null ? 'Recorded' : `HTTP ${Number(item.response_status)}`}</span>
+                    </li>`).join('') : '<li class="account-chart-empty">No recorded staff actions in this period.</li>';
+                if (feedback) feedback.textContent = '';
+                await loadStaffReviewCalendar();
+            } catch (error) {
+                if (shiftsContainer) shiftsContainer.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                if (feedback) feedback.textContent = error.message;
+            }
+        }
+
+        async function loadStaffReviewCalendar() {
+            const card = document.getElementById('staff-review-calendar-card');
+            const wallet = document.getElementById('staff-activity-employee')?.value || '';
+            if (!card || !currentWalletCanReviewStaffActivity || !wallet) {
+                if (card) card.hidden = true;
+                return;
+            }
+            card.hidden = false;
+            const bounds = getStaffCalendarBounds(staffReviewCalendarMonth);
+            const query = new URLSearchParams({
+                wallet,
+                month: staffCalendarMonthKey(staffReviewCalendarMonth),
+                start_at: String(bounds.startAt),
+                end_at: String(bounds.endAt)
+            });
+            try {
+                const response = await walletFetch(`/api/admin/staff-shifts/calendar?${query}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load employee calendar.');
+                staffReviewCalendarData = data;
+                if (!staffReviewCalendarSelectedDay) staffReviewCalendarSelectedDay = staffCalendarDayKey(new Date());
+                renderStaffCalendar(data, 'review');
+            } catch (error) {
+                const grid = document.getElementById('staff-review-calendar-grid');
+                if (grid) grid.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        function staffCalendarMonthKey(date) {
+            return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+        }
+
+        function staffCalendarDayKey(date) {
+            return date.toISOString().slice(0, 10);
+        }
+
+        function getStaffCalendarBounds(date) {
+            const startAt = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+            const endAt = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+            return { startAt, endAt };
+        }
+
+        function shiftStaffCalendarMonth(date, amount) {
+            return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + amount, 1));
+        }
+
+        async function loadStaffCalendar() {
+            if (!walletSessionToken || !(currentWalletIsSupport || currentWalletIsBusinessDevelopment || currentCustomStaffRole)) return;
+            const bounds = getStaffCalendarBounds(staffCalendarMonth);
+            const query = new URLSearchParams({
+                month: staffCalendarMonthKey(staffCalendarMonth),
+                start_at: String(bounds.startAt),
+                end_at: String(bounds.endAt)
+            });
+            try {
+                const response = await walletFetch(`/api/staff/shift/calendar?${query}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load your work calendar.');
+                staffCalendarData = data;
+                if (!staffCalendarSelectedDay) staffCalendarSelectedDay = staffCalendarDayKey(new Date());
+                renderStaffCalendar(data, 'staff');
+            } catch (error) {
+                const grid = document.getElementById('staff-work-calendar-grid');
+                if (grid) grid.innerHTML = `<p class="account-chart-empty">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        function changeStaffCalendarMonth(amount) {
+            staffCalendarMonth = shiftStaffCalendarMonth(staffCalendarMonth, amount);
+            staffCalendarSelectedDay = '';
+            loadStaffCalendar();
+        }
+
+        function getStaffCalendarDailyStats(data, month) {
+            const daily = new Map();
+            const ensureDay = key => {
+                if (!daily.has(key)) daily.set(key, { active: 0, inactive: 0, target: 65, entries: [] });
+                return daily.get(key);
+            };
+            for (const shift of data?.shifts || []) {
+                for (const hour of shift.hours || []) {
+                    const timestamp = Number(shift.started_at) + Number(hour.hour_index) * 60 * 60 * 1000;
+                    const dayKey = staffCalendarDayKey(new Date(timestamp));
+                    if (!dayKey.startsWith(month)) continue;
+                    const day = ensureDay(dayKey);
+                    day.active += Number(hour.active_seconds) || 0;
+                    day.inactive += Number(hour.inactive_seconds) || 0;
+                    day.target = Number(shift.target_active_percent) || day.target;
+                }
+            }
+            for (const entry of data?.entries || []) ensureDay(entry.day).entries.push(entry);
+            return daily;
+        }
+
+        function renderStaffCalendar(data, mode) {
+            if (!data) return;
+            const isReview = mode === 'review';
+            const date = isReview ? staffReviewCalendarMonth : staffCalendarMonth;
+            const selectedDay = isReview ? staffReviewCalendarSelectedDay : staffCalendarSelectedDay;
+            const monthKey = staffCalendarMonthKey(date);
+            const grid = document.getElementById(isReview ? 'staff-review-calendar-grid' : 'staff-work-calendar-grid');
+            const monthLabel = document.getElementById(isReview ? 'staff-review-calendar-month' : 'staff-calendar-month');
+            const summary = document.getElementById(isReview ? 'staff-review-calendar-summary' : 'staff-calendar-summary');
+            if (!grid || !monthLabel) return;
+            monthLabel.textContent = date.toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+            const daily = getStaffCalendarDailyStats(data, monthKey);
+            const dayCount = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+            const offset = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)).getUTCDay();
+            const today = staffCalendarDayKey(new Date());
+            const dayEntries = [...daily.values()];
+            const trackedDays = dayEntries.filter(item => item.active + item.inactive > 0);
+            const activeTotal = trackedDays.reduce((sum, item) => sum + item.active, 0);
+            const inactiveTotal = trackedDays.reduce((sum, item) => sum + item.inactive, 0);
+            const totalRecorded = activeTotal + inactiveTotal;
+            const targetDays = trackedDays.filter(item =>
+                item.active + item.inactive > 0 && item.active / (item.active + item.inactive) * 100 >= item.target
+            ).length;
+            const plannedTasks = (data.entries || []).filter(entry => entry.entry_type === 'TASK' && entry.day >= today).length;
+            if (summary) {
+                const makeMetric = (label, value) =>
+                    `<article class="staff-shift-metric"><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong></article>`;
+                summary.innerHTML = [
+                    makeMetric('Days with recorded activity', String(trackedDays.length)),
+                    makeMetric('Active / inactive time', `${formatStaffDuration(activeTotal)} / ${formatStaffDuration(inactiveTotal)}`),
+                    makeMetric('Average active time', totalRecorded ? `${Math.round(activeTotal / totalRecorded * 1000) / 10}%` : '—'),
+                    makeMetric('Days meeting target', `${targetDays} / ${trackedDays.length}`),
+                    makeMetric('Upcoming follow-ups', String(plannedTasks))
+                ].join('');
+            }
+            const cells = [];
+            for (let blank = 0; blank < offset; blank++) cells.push('<span class="account-calendar-blank"></span>');
+            for (let dayNumber = 1; dayNumber <= dayCount; dayNumber++) {
+                const dayKey = `${monthKey}-${String(dayNumber).padStart(2, '0')}`;
+                const stats = daily.get(dayKey);
+                const total = (stats?.active || 0) + (stats?.inactive || 0);
+                const percent = total ? Math.round((stats.active / total) * 100) : null;
+                const isFuture = dayKey > today;
+                const isSelected = dayKey === selectedDay;
+                const marker = stats?.entries?.length
+                    ? `${stats.entries.length} ${stats.entries.length === 1 ? 'entry' : 'entries'}`
+                    : isFuture ? 'Plan a task' : 'No entries';
+                cells.push(`
+                    <button class="account-calendar-day staff-work-calendar-day ${isFuture ? 'is-future' : ''} ${isSelected ? 'is-selected' : ''} ${stats?.entries?.length ? 'has-journal' : ''}" type="button"
+                        data-staff-calendar-day="${dayKey}"
+                        aria-label="${dayKey}: ${percent === null ? 'no activity time' : `${percent}% active`}, ${marker}">
+                        <span class="account-calendar-day-number">${dayNumber}</span>
+                        <strong class="account-calendar-profit">${percent === null ? (isFuture ? 'Future' : '—') : `${percent}%`}</strong>
+                        <span class="account-calendar-trade-count">${total ? `${formatStaffDuration(stats.active)} active` : isFuture ? 'Upcoming' : 'No activity'}</span>
+                        ${stats?.entries?.length ? `<span class="account-calendar-journal-indicator">${stats.entries.length} note/task</span>` : ''}
+                    </button>`);
+            }
+            grid.innerHTML = cells.join('');
+            const selected = selectedDay || (monthKey === today.slice(0, 7) ? today : `${monthKey}-01`);
+            if (isReview) {
+                staffReviewCalendarSelectedDay = selected;
+                renderStaffReviewCalendarDay(daily.get(selected), selected);
+            } else {
+                staffCalendarSelectedDay = selected;
+                renderStaffOwnCalendarDay(daily.get(selected), selected, isReview);
+            }
+        }
+
+        function renderStaffOwnCalendarDay(stats, day) {
+            const details = document.getElementById('staff-work-day-editor');
+            const title = document.getElementById('staff-work-day-title');
+            const statsText = document.getElementById('staff-work-day-stats');
+            const entries = document.getElementById('staff-work-day-entries');
+            const form = document.getElementById('staff-daily-entry-form');
+            const typeSelect = document.getElementById('staff-daily-entry-type');
+            const today = staffCalendarDayKey(new Date());
+            const isFuture = day > today;
+            if (title) title.textContent = `${new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'full', timeZone: 'UTC' })} · ${isFuture ? 'Planned day' : 'Daily details'}`;
+            if (statsText) {
+                const active = Number(stats?.active) || 0;
+                const inactive = Number(stats?.inactive) || 0;
+                const total = active + inactive;
+                statsText.textContent = total
+                    ? `${Math.round(active / total * 1000) / 10}% active · ${formatStaffDuration(active)} active · ${formatStaffDuration(inactive)} inactive · target ${Number(stats.target)}%`
+                    : isFuture ? 'No activity yet. Add a task or follow-up for this date.' : 'No shift activity recorded for this day.';
+            }
+            if (entries) entries.innerHTML = stats?.entries?.length ? stats.entries.map(entry => `
+                <article class="support-ticket-card">
+                    <div><strong>${entry.entry_type === 'TASK' ? 'Task / follow-up' : entry.entry_type === 'ACTION' ? 'Completed action' : 'Work note'}</strong>
+                    <p class="support-ticket-meta">${new Date(Number(entry.created_at)).toLocaleString()}</p>
+                    <p>${escapeHTML(entry.body)}</p></div>
+                </article>`).join('') : '<p class="account-chart-empty">No notes or tasks for this day yet.</p>';
+            if (typeSelect) {
+                typeSelect.querySelectorAll('option').forEach(option => {
+                    option.disabled = isFuture ? option.value !== 'TASK' : option.value === 'TASK';
+                });
+                if (isFuture) typeSelect.value = 'TASK';
+                else if (typeSelect.value === 'TASK') typeSelect.value = 'NOTE';
+            }
+            if (form) form.dataset.selectedDay = day;
+            if (details) details.open = true;
+        }
+
+        function renderStaffReviewCalendarDay(stats, day) {
+            const container = document.getElementById('staff-review-calendar-day');
+            if (!container) return;
+            const active = Number(stats?.active) || 0;
+            const inactive = Number(stats?.inactive) || 0;
+            const total = active + inactive;
+            const isFuture = day > staffCalendarDayKey(new Date());
+            container.innerHTML = `
+                <details open class="staff-work-day-editor">
+                    <summary>${new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'full', timeZone: 'UTC' })} · ${isFuture ? 'Planned day' : 'Daily details'}</summary>
+                    <p class="account-journal-help">${total ? `${Math.round(active / total * 1000) / 10}% active · ${formatStaffDuration(active)} active · ${formatStaffDuration(inactive)} inactive · target ${Number(stats.target)}%` : 'No activity time recorded for this day.'}</p>
+                    ${(stats?.entries || []).length ? stats.entries.map(entry => `
+                        <article class="support-ticket-card"><div><strong>${entry.entry_type === 'TASK' ? 'Task / follow-up' : entry.entry_type === 'ACTION' ? 'Completed action' : 'Work note'}</strong>
+                        <p class="support-ticket-meta">${new Date(Number(entry.created_at)).toLocaleString()}</p><p>${escapeHTML(entry.body)}</p></div></article>`).join('') : '<p class="account-chart-empty">No daily notes or tasks.</p>'}
+                </details>`;
+        }
+
         function switchSupportStaffSection(section) {
             if (!['tickets', 'reviews'].includes(section)) return;
+            if (currentCustomStaffRole && !currentCustomStaffRole.views.includes(`support_${section}`)) {
+                section = currentCustomStaffRole.views.includes('support_tickets') ? 'tickets' : 'reviews';
+            }
             const ticketsSelected = section === 'tickets';
             const ticketsPanel = document.getElementById('support-staff-tickets-panel');
             const reviewsPanel = document.getElementById('support-staff-reviews-panel');
@@ -3296,6 +4138,7 @@ let connectedWallet = null;
                 ['profile-referrals-panel', 'profile-referrals-tab'],
                 ['profile-promo-panel', 'profile-promo-tab'],
                 ['profile-creator-panel', 'profile-creator-tab'],
+                ['profile-business-development-panel', 'profile-business-development-tab'],
                 ['profile-support-panel', 'profile-support-tab'],
                 ['profile-reviews-panel', 'profile-reviews-tab'],
                 ['profile-achievements-panel', 'profile-achievements-tab']
@@ -3310,6 +4153,7 @@ let connectedWallet = null;
                 tab?.setAttribute('aria-selected', String(selected));
             });
             if (panelId === 'profile-support-panel' && connectedWallet) loadUserTickets(connectedWallet);
+            if (panelId === 'profile-business-development-panel' && connectedWallet) loadCreatorBusinessDevelopmentWorkspace();
             if (['profile-referrals-panel', 'profile-promo-panel'].includes(panelId) && connectedWallet) {
                 loadReferralTransactions(connectedWallet);
             }
@@ -4721,6 +5565,8 @@ let connectedWallet = null;
             disconnectMarketDataStream();
             if (walletSecurityPollTimer) clearInterval(walletSecurityPollTimer);
             walletSecurityPollTimer = null;
+            if (businessDevelopmentHeartbeatTimer) clearInterval(businessDevelopmentHeartbeatTimer);
+            businessDevelopmentHeartbeatTimer = null;
             dashboardAuthenticated = false;
             updateMarketChatControls();
             resolvePurchaseDisclaimer(false);
@@ -4850,12 +5696,33 @@ let connectedWallet = null;
             setWalletLoginStatus('');
             const roles = await checkRole();
             adminOperationsLoaded = false;
+            if (roles?.isCustomStaff && roles.customStaffRole && !roles.isAdmin) {
+                setSupportStaffWorkspace(false);
+                setBusinessDevelopmentWorkspace(false);
+                setCustomStaffWorkspace(roles.customStaffRole);
+                const hasSupportWorkspace = roles.customStaffRole.views.some(view => ['support_tickets', 'support_reviews'].includes(view));
+                const hasBusinessDevelopmentWorkspace = roles.customStaffRole.views.includes('business_development');
+                switchView(hasSupportWorkspace
+                    ? 'supportStaffView'
+                    : hasBusinessDevelopmentWorkspace
+                        ? 'businessDevelopmentView'
+                        : 'staffActivityView');
+                return;
+            }
+            setCustomStaffWorkspace(null);
             if (roles?.isSupportStaff && !roles.isAdmin) {
+                setBusinessDevelopmentWorkspace(false);
                 setSupportStaffWorkspace(true);
                 switchView('supportStaffView');
                 return;
             }
             setSupportStaffWorkspace(false);
+            if (roles?.isBusinessDevelopment && !roles.isAdmin) {
+                setBusinessDevelopmentWorkspace(true);
+                switchView('businessDevelopmentView');
+                return;
+            }
+            setBusinessDevelopmentWorkspace(false);
             await initializeDashboard();
             if (roles?.isAdmin) startAdminOperationsPolling();
             const accountsLoaded = await loadUserAccounts(connectedWallet);
@@ -5301,7 +6168,12 @@ let connectedWallet = null;
             resetDashboardToTradeView();
             currentWalletIsAdmin = false;
             currentWalletIsSupport = false;
+            currentWalletIsBusinessDevelopment = false;
+            currentWalletCanReviewStaffActivity = false;
+            setStaffShiftWorkspace(false, false);
+            setCustomStaffWorkspace(null);
             setSupportStaffWorkspace(false);
+            setBusinessDevelopmentWorkspace(false);
             connectedWallet = null;
             connectedWalletType = 'EVM';
             connectedSolanaProviderName = null;
@@ -5390,6 +6262,14 @@ let connectedWallet = null;
                 const data = await res.json();
                 currentWalletIsAdmin = Boolean(data.isAdmin);
                 currentWalletIsSupport = Boolean(data.isSupportStaff) && !currentWalletIsAdmin;
+                currentWalletIsBusinessDevelopment = Boolean(data.isBusinessDevelopment) && !currentWalletIsAdmin;
+                currentCustomStaffRole = !currentWalletIsAdmin && data.isCustomStaff ? data.customStaffRole : null;
+                currentWalletCanReviewStaffActivity = currentWalletIsAdmin ||
+                    Boolean(currentCustomStaffRole?.views.includes('staff_activity'));
+                setStaffShiftWorkspace(
+                    !currentWalletIsAdmin && (currentWalletIsSupport || currentWalletIsBusinessDevelopment || Boolean(currentCustomStaffRole)),
+                    currentWalletCanReviewStaffActivity
+                );
                 const adminNav = document.getElementById('admin-nav-item');
                 if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
                 const supportNav = document.getElementById('support-nav-item');
@@ -5398,15 +6278,30 @@ let connectedWallet = null;
                 const consoleSupportNav = document.getElementById('console-support-nav-item');
                 if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
                 if (consoleSupportNav) consoleSupportNav.hidden = !currentWalletIsSupport;
+                const businessDevelopmentNav = document.getElementById('business-development-nav-item');
+                if (businessDevelopmentNav) businessDevelopmentNav.hidden = !currentWalletIsBusinessDevelopment;
+                const consoleBusinessDevelopmentNav = document.getElementById('console-business-development-nav-item');
+                if (consoleBusinessDevelopmentNav) consoleBusinessDevelopmentNav.hidden = !currentWalletIsBusinessDevelopment;
                 updateMaintenanceNavigation();
                 const activeView = document.querySelector('.view-panel.active')?.id;
                 const pageId = maintenanceViewPages[activeView];
                 if (!currentWalletIsAdmin && pageId && maintenanceStatuses[pageId]) switchView(activeView);
-                return { isAdmin: currentWalletIsAdmin, isSupportStaff: currentWalletIsSupport };
+                return {
+                    isAdmin: currentWalletIsAdmin,
+                    isSupportStaff: currentWalletIsSupport,
+                    isBusinessDevelopment: currentWalletIsBusinessDevelopment,
+                    isCustomStaff: Boolean(currentCustomStaffRole),
+                    canReviewStaffActivity: currentWalletCanReviewStaffActivity,
+                    customStaffRole: currentCustomStaffRole
+                };
             } catch (err) {
                 console.error(err);
                 currentWalletIsAdmin = false;
                 currentWalletIsSupport = false;
+                currentWalletIsBusinessDevelopment = false;
+                currentCustomStaffRole = null;
+                currentWalletCanReviewStaffActivity = false;
+                setStaffShiftWorkspace(false, false);
                 const adminNav = document.getElementById('admin-nav-item');
                 if (adminNav) adminNav.style.display = 'none';
                 const supportNav = document.getElementById('support-nav-item');
@@ -5415,7 +6310,11 @@ let connectedWallet = null;
                 const consoleSupportNav = document.getElementById('console-support-nav-item');
                 if (consoleAdminNav) consoleAdminNav.hidden = true;
                 if (consoleSupportNav) consoleSupportNav.hidden = true;
-                return { isAdmin: false, isSupportStaff: false };
+                const businessDevelopmentNav = document.getElementById('business-development-nav-item');
+                if (businessDevelopmentNav) businessDevelopmentNav.hidden = true;
+                const consoleBusinessDevelopmentNav = document.getElementById('console-business-development-nav-item');
+                if (consoleBusinessDevelopmentNav) consoleBusinessDevelopmentNav.hidden = true;
+                return { isAdmin: false, isSupportStaff: false, isBusinessDevelopment: false, isCustomStaff: false, canReviewStaffActivity: false, customStaffRole: null };
             }
         }
 
@@ -7287,79 +8186,592 @@ let connectedWallet = null;
             `;
         }
 
-        async function loadAdminSupportStaff() {
-            const container = document.getElementById('admin-support-staff-list');
-            const form = document.getElementById('admin-support-staff-form');
-            if (!container) return;
-            if (form && form.dataset.listenerAttached !== 'true') {
-                form.dataset.listenerAttached = 'true';
-                form.addEventListener('submit', async event => {
+        async function loadAdminStaffRoles() {
+            const assignmentsContainer = document.getElementById('admin-staff-role-assignments');
+            const rolesContainer = document.getElementById('admin-custom-role-list');
+            const roleSelect = document.getElementById('admin-staff-role-select');
+            const assignmentForm = document.getElementById('admin-staff-role-assign-form');
+            const roleForm = document.getElementById('admin-custom-role-form');
+            if (!assignmentsContainer || !rolesContainer || !roleSelect) return;
+            if (assignmentForm && assignmentForm.dataset.listenerAttached !== 'true') {
+                assignmentForm.dataset.listenerAttached = 'true';
+                assignmentForm.addEventListener('submit', async event => {
                     event.preventDefault();
-                    const feedback = document.getElementById('admin-support-staff-feedback');
-                    if (feedback) feedback.textContent = '';
-                    const wallet = document.getElementById('admin-support-staff-wallet')?.value.trim();
-                    const role = document.getElementById('admin-support-staff-role')?.value;
+                    const feedback = document.getElementById('admin-staff-role-feedback');
                     try {
-                        const authorization = await signedTradeAuthorization();
-                        const response = await fetch('/api/admin/support-staff/action', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ ...authorization, staff_wallet: wallet, role, action: 'ADD' })
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-roles/action', {
+                            staff_wallet: document.getElementById('admin-staff-role-wallet')?.value.trim(),
+                            role_key: roleSelect.value,
+                            action: 'ASSIGN'
                         });
-                        const data = await readAdminApiResponse(response, '/api/admin/support-staff/action');
-                        if (!response.ok) throw new Error(data.error || 'Unable to add support staff.');
-                        if (feedback) feedback.textContent = `Support access added for ${wallet}.`;
-                        form.reset();
-                        await loadAdminSupportStaff();
+                        if (feedback) feedback.textContent = 'Staff role assigned.';
+                        assignmentForm.reset();
+                        await loadAdminStaffRoles();
+                        await loadAdminBusinessDevelopmentStaff();
+                        await loadAdminStaffWorkIps();
                     } catch (error) {
-                        console.error(error);
                         if (feedback) feedback.textContent = error.message;
                     }
                 });
             }
-            try {
-                const response = await walletFetch('/api/admin/support-staff');
-                const data = await response.json();
-                if (!response.ok) throw new Error(data.error || 'Unable to load support staff.');
-                if (!data.staff?.length) {
-                    container.innerHTML = '<p class="account-chart-empty">No active support staff.</p>';
-                    return;
-                }
-                container.innerHTML = data.staff.map(member => `
-                    <article class="support-ticket-card admin-support-staff-card">
-                        <div>
-                            <strong>Support</strong>
-                            <p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>
-                                Added ${escapeHTML(new Date(member.created_at).toLocaleString())}</p>
-                        </div>
-                        <button class="btn-sell" type="button" data-support-staff-remove="${escapeHTML(member.wallet_address)}">Remove access</button>
-                    </article>
-                `).join('');
-                container.onclick = async event => {
-                    const button = event.target.closest('[data-support-staff-remove]');
-                    if (!button || !confirm(`Remove Support access from ${button.dataset.supportStaffRemove}?`)) return;
+            if (roleForm && roleForm.dataset.listenerAttached !== 'true') {
+                roleForm.dataset.listenerAttached = 'true';
+                roleForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('admin-custom-role-feedback');
+                    const roleId = document.getElementById('admin-custom-role-id')?.value;
+                    const views = [...roleForm.querySelectorAll('input[name="staff_view_keys"]:checked')].map(input => input.value);
                     try {
-                        const authorization = await signedTradeAuthorization();
-                        const response = await fetch('/api/admin/support-staff/action', {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-roles/action', {
+                            action: 'SAVE_ROLE',
+                            role_id: roleId ? Number(roleId) : undefined,
+                            name: document.getElementById('admin-custom-role-name')?.value.trim(),
+                            views
+                        });
+                        if (feedback) feedback.textContent = roleId ? 'Custom role updated.' : 'Custom role created.';
+                        roleForm.reset();
+                        document.getElementById('admin-custom-role-id').value = '';
+                        document.getElementById('admin-custom-role-cancel').hidden = true;
+                        await loadAdminStaffRoles();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+                roleForm.addEventListener('click', event => {
+                    const cancel = event.target.closest('#admin-custom-role-cancel');
+                    if (!cancel) return;
+                    roleForm.reset();
+                    document.getElementById('admin-custom-role-id').value = '';
+                    cancel.hidden = true;
+                });
+            }
+            if (assignmentsContainer.dataset.listenerAttached !== 'true') {
+                assignmentsContainer.dataset.listenerAttached = 'true';
+                assignmentsContainer.addEventListener('click', async event => {
+                    const button = event.target.closest('[data-staff-role-remove]');
+                    if (!button) return;
+                    const wallet = button.dataset.wallet;
+                    const roleKey = button.dataset.staffRoleRemove;
+                    if (!confirm(`Remove ${button.dataset.roleName} access from ${wallet}?`)) return;
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-roles/action', {
+                            action: 'REMOVE_ASSIGNMENT',
+                            staff_wallet: wallet,
+                            role_key: roleKey
+                        });
+                        await loadAdminStaffRoles();
+                        await loadAdminBusinessDevelopmentStaff();
+                        await loadAdminStaffWorkIps();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+            }
+            if (rolesContainer.dataset.listenerAttached !== 'true') {
+                rolesContainer.dataset.listenerAttached = 'true';
+                rolesContainer.addEventListener('click', async event => {
+                    const editButton = event.target.closest('[data-custom-role-edit]');
+                    const deleteButton = event.target.closest('[data-custom-role-delete]');
+                    const selectedRoleId = editButton
+                        ? editButton.dataset.customRoleEdit
+                        : deleteButton?.dataset.customRoleDelete;
+                    const role = adminStaffRoles.find(item => item.id === Number(selectedRoleId));
+                    if (!role) return;
+                    if (editButton) {
+                        document.getElementById('admin-custom-role-id').value = String(role.id);
+                        document.getElementById('admin-custom-role-name').value = role.name;
+                        roleForm.querySelectorAll('input[name="staff_view_keys"]').forEach(input => {
+                            input.checked = role.views.includes(input.value);
+                        });
+                        document.getElementById('admin-custom-role-cancel').hidden = false;
+                        document.getElementById('admin-custom-role-name').focus();
+                        return;
+                    }
+                    if (!confirm(`Delete the ${role.name} role? It must have no assigned staff.`)) return;
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-roles/action', {
+                            action: 'DELETE_ROLE',
+                            role_id: role.id
+                        });
+                        await loadAdminStaffRoles();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+            }
+            try {
+                const response = await walletFetch('/api/admin/staff-roles');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load staff roles.');
+                adminStaffRoles = data.roles || [];
+                roleSelect.innerHTML = adminStaffRoles.map(role =>
+                    `<option value="${escapeHTML(role.key)}">${escapeHTML(role.name)}${role.built_in ? ' (built-in)' : ''}</option>`
+                ).join('');
+                assignmentsContainer.innerHTML = data.assignments?.length ? data.assignments.map(member => `
+                    <article class="support-ticket-card admin-support-staff-card">
+                        <div><strong>${escapeHTML(member.role_name)}</strong><p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>Added ${escapeHTML(new Date(member.created_at).toLocaleString())}</p></div>
+                        <button class="btn-sell" type="button" data-staff-role-remove="${escapeHTML(member.role_key)}" data-wallet="${escapeHTML(member.wallet_address)}" data-role-name="${escapeHTML(member.role_name)}">Remove access</button>
+                    </article>`).join('') : '<p class="account-chart-empty">No active staff assignments.</p>';
+                const customRoles = adminStaffRoles.filter(role => !role.built_in);
+                rolesContainer.innerHTML = customRoles.length ? customRoles.map(role => `
+                    <article class="support-ticket-card admin-support-staff-card">
+                        <div><strong>${escapeHTML(role.name)}</strong><p class="support-ticket-meta">${role.views.map(view => escapeHTML(view.replaceAll('_', ' '))).join(' · ')}</p></div>
+                        <div class="support-ticket-buttons"><button class="btn-wallet" type="button" data-custom-role-edit="${role.id}">Edit</button><button class="btn-sell" type="button" data-custom-role-delete="${role.id}">Delete</button></div>
+                    </article>`).join('') : '<p class="account-chart-empty">No custom roles created yet.</p>';
+            } catch (error) {
+                assignmentsContainer.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                rolesContainer.innerHTML = '';
+            }
+        }
+
+        function formatBusinessDevelopmentMoney(value) {
+            return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(Number(value) || 0);
+        }
+
+        function renderBusinessDevelopmentMessages(container, messages) {
+            if (!container) return;
+            container.innerHTML = messages?.length
+                ? messages.map(message => `<article class="bd-chat-message"><time>${escapeHTML(message.author_role || 'Message')} · ${escapeHTML(new Date(message.created_at).toLocaleString())}</time>${escapeHTML(message.body)}</article>`).join('')
+                : '<p class="account-chart-empty">No messages yet. Send the first message.</p>';
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function getSafeBusinessDevelopmentLinks(creator) {
+            return [
+                ['X', creator.x_url],
+                ['YouTube', creator.youtube_url],
+                ['TikTok', creator.tiktok_url],
+                ['Instagram', creator.instagram_url],
+                ['Twitch', creator.twitch_url],
+                ['Discord', creator.discord_url],
+                ['Website', creator.website_url]
+            ].filter(([, value]) => {
+                try {
+                    return ['http:', 'https:'].includes(new URL(value).protocol);
+                } catch {
+                    return false;
+                }
+            }).map(([label, value]) => `<a href="${escapeHTML(value)}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('');
+        }
+
+        async function loadBusinessDevelopmentWorkspace() {
+            if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
+            try {
+                const response = await walletFetch('/api/bd/workspace');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load Business Development workspace.');
+                renderBusinessDevelopmentPresence(data.presence);
+                const inviteLink = document.getElementById('bd-invite-link');
+                if (inviteLink) inviteLink.value = `${window.location.origin}/?bd=${encodeURIComponent(data.invite_code)}`;
+                const activityContainer = document.getElementById('bd-activity-list');
+                if (activityContainer) {
+                    activityContainer.innerHTML = data.activity?.length
+                        ? data.activity.map(event => `<article class="support-ticket-card"><strong>${escapeHTML(String(event.event_type).replaceAll('_', ' ').toLowerCase())}</strong><p class="support-ticket-meta">${escapeHTML(new Date(event.created_at).toLocaleString())}</p></article>`).join('')
+                        : '<p class="account-chart-empty">No activity recorded yet.</p>';
+                }
+                await Promise.all([
+                    loadBusinessDevelopmentPlans(),
+                    loadBusinessDevelopmentCreators(),
+                    loadBusinessDevelopmentPromoRequests()
+                ]);
+                if (!businessDevelopmentHeartbeatTimer) {
+                    businessDevelopmentHeartbeatTimer = setInterval(async () => {
+                        if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
+                        try {
+                            await walletFetch('/api/bd/activity', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ event_type: 'HEARTBEAT' })
+                            });
+                        } catch (error) {
+                            console.error('Unable to record Business Development activity:', error);
+                        }
+                    }, 120000);
+                }
+                attachBusinessDevelopmentFormHandlers();
+                if (businessDevelopmentSelectedCreator) await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
+            } catch (error) {
+                console.error(error);
+                const list = document.getElementById('bd-creators-list');
+                if (list) list.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        function renderBusinessDevelopmentPresence(presence) {
+            if (!presence) return;
+            const label = document.getElementById('bd-office-status');
+            const breakButton = document.getElementById('bd-break-toggle');
+            const start = document.getElementById('bd-office-start');
+            const end = document.getElementById('bd-office-end');
+            const timezone = document.getElementById('bd-timezone');
+            if (label) {
+                const status = presence.status === 'ON_BREAK' ? 'On break' : 'Available';
+                const office = presence.office_hours_status === 'IN_OFFICE_HOURS'
+                    ? 'Within office hours'
+                    : presence.office_hours_status === 'INVALID_TIMEZONE'
+                        ? 'Timezone unavailable'
+                        : 'Outside office hours';
+                label.textContent = `${status} · ${office} · ${presence.office_start}–${presence.office_end} (${presence.timezone})`;
+            }
+            if (breakButton) {
+                breakButton.textContent = presence.status === 'ON_BREAK' ? 'End break' : 'Start break';
+                breakButton.dataset.action = presence.status === 'ON_BREAK' ? 'BREAK_END' : 'BREAK_START';
+            }
+            if (start) start.value = presence.office_start;
+            if (end) end.value = presence.office_end;
+            if (timezone) timezone.value = presence.timezone;
+        }
+
+        async function loadBusinessDevelopmentPlans() {
+            const select = document.getElementById('bd-promo-plan');
+            if (!select) return;
+            try {
+                const response = await fetch('/api/plans');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load account plans.');
+                select.innerHTML = data.plans?.length
+                    ? `<option value="">Select a plan</option>${data.plans.map(plan => `<option value="${Number(plan.id)}">${escapeHTML(plan.name)} · ${formatBusinessDevelopmentMoney(plan.simulated_capital)} capital</option>`).join('')}`
+                    : '<option value="">No active plans available</option>';
+            } catch (error) {
+                console.error(error);
+                select.innerHTML = '<option value="">Plans unavailable</option>';
+            }
+        }
+
+        async function loadBusinessDevelopmentCreators() {
+            const container = document.getElementById('bd-creators-list');
+            if (!container) return;
+            const response = await walletFetch('/api/bd/creators');
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Unable to load assigned creators.');
+            businessDevelopmentCreators = data.creators || [];
+            container.innerHTML = businessDevelopmentCreators.length
+                ? businessDevelopmentCreators.map(creator => `
+                    <button class="bd-creator-card" type="button" aria-pressed="${String(businessDevelopmentSelectedCreator === creator.creator_wallet)}" data-bd-creator="${escapeHTML(creator.creator_wallet)}">
+                        <span><strong>${escapeHTML(creator.username || creator.creator_wallet)}</strong><br><small>${escapeHTML(creator.discount_code || 'No referral code')} · ${escapeHTML(String(creator.creator_status || 'Creator profile'))}</small></span>
+                        <span><strong>${formatBusinessDevelopmentMoney(creator.network_value_usdt)}</strong><br><small>${Number(creator.network_users) || 0} network users · ${Number(creator.confirmed_sales_count) || 0} confirmed sales · ${Number(creator.referral_pct) || 0}% commission</small></span>
+                    </button>`).join('')
+                : '<p class="account-chart-empty">No creators are assigned to your workspace yet. Ask an administrator to assign your portfolio.</p>';
+            container.onclick = async event => {
+                const button = event.target.closest('[data-bd-creator]');
+                if (!button) return;
+                businessDevelopmentSelectedCreator = button.dataset.bdCreator;
+                container.querySelectorAll('[data-bd-creator]').forEach(item =>
+                    item.setAttribute('aria-pressed', String(item.dataset.bdCreator === businessDevelopmentSelectedCreator))
+                );
+                await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
+            };
+        }
+
+        function renderBusinessDevelopmentNetworkNode(node, network, depth = 1, ancestors = new Set()) {
+            const walletKey = String(node.wallet_address || '').toLowerCase();
+            if (!walletKey || ancestors.has(walletKey) || depth > 32) return '';
+            const nextAncestors = new Set(ancestors);
+            nextAncestors.add(walletKey);
+            const children = network.filter(candidate =>
+                String(candidate.referred_by || '').toLowerCase() === walletKey &&
+                Number(candidate.depth) === Number(node.depth) + 1
+            );
+            return `<details class="bd-network-node" style="margin-left:${Math.min(depth - 1, 8) * 12}px">
+                <summary>@${escapeHTML(node.username || 'wallet')} · ${Number(node.confirmed_sales_count) || 0} sales · ${formatBusinessDevelopmentMoney(node.sales_value_usdt)}${Number(node.active_accounts) ? ` · ${Number(node.active_accounts)} active accounts` : ''}</summary>
+                <p class="support-ticket-meta"><code>${escapeHTML(node.wallet_address)}</code> · Joined ${escapeHTML(node.created_at || 'unknown')}</p>
+                ${children.length ? children.map(child => renderBusinessDevelopmentNetworkNode(child, network, depth + 1, nextAncestors)).join('') : '<p class="support-note">No further referred users.</p>'}
+            </details>`;
+        }
+
+        async function loadBusinessDevelopmentCreator(creatorWallet) {
+            if (!creatorWallet) return;
+            const detail = document.getElementById('bd-creator-detail');
+            if (detail) detail.innerHTML = '<p class="account-chart-empty">Loading creator network…</p>';
+            try {
+                const response = await walletFetch(`/api/bd/creator?wallet=${encodeURIComponent(creatorWallet)}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load creator details.');
+                const creator = data.creator || {};
+                const network = data.network || [];
+                const directUsers = network.filter(node => Number(node.depth) === 1);
+                const allReferrals = network.filter(node => Number(node.depth) > 0);
+                const detailHtml = `
+                    <div class="card-title">${escapeHTML(creator.username || creatorWallet)} · Creator details</div>
+                    <p class="support-ticket-meta"><code>${escapeHTML(creatorWallet)}</code> · ${escapeHTML(creator.creator_status || 'Creator profile')}</p>
+                    <div class="bd-metric-strip">
+                        <div><span>Current referral rate · read-only</span><strong>${Number(creator.referral_pct) || 0}%</strong></div>
+                        <div><span>Confirmed network sales</span><strong>${allReferrals.reduce((sum, user) => sum + (Number(user.confirmed_sales_count) || 0), 0)}</strong></div>
+                        <div><span>Network sales value</span><strong>${formatBusinessDevelopmentMoney(allReferrals.reduce((sum, user) => sum + (Number(user.sales_value_usdt) || 0), 0))}</strong></div>
+                    </div>
+                    <p><strong>Referral code:</strong> <code>${escapeHTML(creator.discount_code || 'Not set')}</code></p>
+                    <p><strong>Community size:</strong> ${escapeHTML(creator.community_size || 'Not provided')}</p>
+                    <p><strong>Community:</strong> ${escapeHTML(creator.community_description || 'Not provided')}</p>
+                    <div class="bd-social-links">${getSafeBusinessDevelopmentLinks(creator)}</div>
+                    <h3>Referral network (${allReferrals.length} users)</h3>
+                    <div class="bd-network-tree">${directUsers.length
+                        ? directUsers.map(node => renderBusinessDevelopmentNetworkNode(node, network)).join('')
+                        : '<p class="account-chart-empty">No referred users yet.</p>'}</div>
+                    <form id="bd-creator-promo-request-form" class="admin-search-form">
+                        <div class="form-group"><label for="bd-promo-target">Promo request recipient</label><input id="bd-promo-target" type="text" value="${escapeHTML(creator.username || creatorWallet)}" readonly></div>
+                    </form>`;
+                if (detail) detail.innerHTML = detailHtml;
+                const notes = document.getElementById('bd-notes-list');
+                if (notes) {
+                    notes.innerHTML = data.notes?.length
+                        ? data.notes.map(note => `<article class="support-ticket-card"><strong>${note.author_role === 'ADMIN' ? 'Administrator note' : 'Private note'}</strong><p>${escapeHTML(note.body)}</p><p class="support-ticket-meta">${escapeHTML(new Date(note.created_at).toLocaleString())}</p></article>`).join('')
+                        : '<p class="account-chart-empty">No private notes yet.</p>';
+                }
+                await loadBusinessDevelopmentMessages(creatorWallet);
+                attachBusinessDevelopmentFormHandlers();
+            } catch (error) {
+                console.error(error);
+                if (detail) detail.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function loadBusinessDevelopmentMessages(creatorWallet) {
+            const container = document.getElementById('bd-messages-list');
+            const response = await walletFetch(`/api/bd/messages?creator_wallet=${encodeURIComponent(creatorWallet)}`);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Unable to load private creator messages.');
+            if (container) container.dataset.conversationId = data.conversation_id || '';
+            renderBusinessDevelopmentMessages(container, data.messages);
+        }
+
+        async function loadBusinessDevelopmentPromoRequests() {
+            const container = document.getElementById('bd-promo-requests');
+            if (!container) return;
+            const response = await walletFetch('/api/bd/promo-requests');
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Unable to load promo account requests.');
+            renderBusinessDevelopmentPromoRequests(container, data.requests);
+        }
+
+        function renderBusinessDevelopmentPromoRequests(container, requests) {
+            if (!container) return;
+            container.innerHTML = requests?.length ? requests.map(request => {
+                let codes = [];
+                try { codes = JSON.parse(request.issued_codes_json || '[]'); } catch (error) { console.error(error); }
+                return `<article class="support-ticket-card"><strong>${escapeHTML(request.plan_name)} · ${Number(request.quantity)} accounts</strong><p class="support-ticket-meta">${escapeHTML(request.creator_username || request.creator_wallet || 'Creator')} · ${escapeHTML(request.status)} · ${escapeHTML(new Date(request.created_at).toLocaleString())}</p><p>${escapeHTML(request.reason)}</p>${codes.length ? `<p>Issued codes: ${codes.map(code => `<code>${escapeHTML(code)}</code>`).join(' ')}</p>` : ''}</article>`;
+            }).join('') : '<p class="account-chart-empty">No promo requests yet.</p>';
+        }
+
+        async function loadCreatorBusinessDevelopmentWorkspace() {
+            if (!connectedWallet) return;
+            try {
+                const [messageResponse, promoResponse, planResponse] = await Promise.all([
+                    walletFetch('/api/creator/bd/messages'),
+                    walletFetch('/api/creator/bd/promo-requests'),
+                    fetch('/api/plans')
+                ]);
+                const [messageData, promoData, planData] = await Promise.all([
+                    messageResponse.json(), promoResponse.json(), planResponse.json()
+                ]);
+                const messages = document.getElementById('creator-bd-messages');
+                if (!messageResponse.ok) throw new Error(messageData.error || 'Unable to load creator messages.');
+                renderBusinessDevelopmentMessages(messages, messageData.messages);
+                if (!messageData.conversation_id && messages) {
+                    messages.innerHTML = '<p class="account-chart-empty">No Business Development officer is assigned yet.</p>';
+                }
+                if (!promoResponse.ok) throw new Error(promoData.error || 'Unable to load creator promo requests.');
+                renderBusinessDevelopmentPromoRequests(document.getElementById('creator-promo-requests'), promoData.requests);
+                if (!planResponse.ok) throw new Error(planData.error || 'Unable to load plans.');
+                const select = document.getElementById('creator-promo-plan');
+                if (select) select.innerHTML = planData.plans?.length
+                    ? `<option value="">Select a plan</option>${planData.plans.map(plan => `<option value="${Number(plan.id)}">${escapeHTML(plan.name)} · ${formatBusinessDevelopmentMoney(plan.simulated_capital)} capital</option>`).join('')}`
+                    : '<option value="">No active plans available</option>';
+                attachCreatorBusinessDevelopmentFormHandlers();
+            } catch (error) {
+                console.error(error);
+                const messages = document.getElementById('creator-bd-messages');
+                if (messages) messages.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        function attachCreatorBusinessDevelopmentFormHandlers() {
+            const messageForm = document.getElementById('creator-bd-message-form');
+            if (messageForm && messageForm.dataset.listenerAttached !== 'true') {
+                messageForm.dataset.listenerAttached = 'true';
+                messageForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('creator-bd-message-feedback');
+                    const body = document.getElementById('creator-bd-message-body')?.value.trim();
+                    try {
+                        const response = await walletFetch('/api/creator/bd/messages', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to send creator message.');
+                        document.getElementById('creator-bd-message-body').value = '';
+                        if (feedback) feedback.textContent = 'Message sent privately to your assigned officer.';
+                        await loadCreatorBusinessDevelopmentWorkspace();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const promoForm = document.getElementById('creator-promo-request-form');
+            if (promoForm && promoForm.dataset.listenerAttached !== 'true') {
+                promoForm.dataset.listenerAttached = 'true';
+                promoForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('creator-promo-feedback');
+                    try {
+                        const response = await walletFetch('/api/creator/bd/promo-requests', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
-                                ...authorization,
-                                staff_wallet: button.dataset.supportStaffRemove,
-                                action: 'REMOVE'
+                                plan_id: Number(document.getElementById('creator-promo-plan')?.value),
+                                quantity: Number(document.getElementById('creator-promo-quantity')?.value),
+                                reason: document.getElementById('creator-promo-reason')?.value.trim()
                             })
                         });
-                        const result = await readAdminApiResponse(response, '/api/admin/support-staff/action');
-                        if (!response.ok) throw new Error(result.error || 'Unable to remove support staff.');
-                        await loadAdminSupportStaff();
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to submit promo account request.');
+                        if (feedback) feedback.textContent = 'Request submitted for admin review.';
+                        promoForm.reset();
+                        await loadCreatorBusinessDevelopmentWorkspace();
                     } catch (error) {
-                        console.error(error);
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+        }
+
+        function attachBusinessDevelopmentFormHandlers() {
+            const copyInviteButton = document.getElementById('bd-copy-invite-link');
+            if (copyInviteButton && copyInviteButton.dataset.listenerAttached !== 'true') {
+                copyInviteButton.dataset.listenerAttached = 'true';
+                copyInviteButton.addEventListener('click', async () => {
+                    const feedback = document.getElementById('bd-invite-feedback');
+                    try {
+                        await navigator.clipboard.writeText(document.getElementById('bd-invite-link')?.value || '');
+                        if (feedback) feedback.textContent = 'Invitation link copied.';
+                    } catch (error) {
+                        if (feedback) feedback.textContent = 'Unable to copy the link. Select and copy it manually.';
+                    }
+                });
+            }
+            const breakButton = document.getElementById('bd-break-toggle');
+            if (breakButton && breakButton.dataset.listenerAttached !== 'true') {
+                breakButton.dataset.listenerAttached = 'true';
+                breakButton.addEventListener('click', async () => {
+                    const feedback = document.getElementById('bd-presence-feedback');
+                    try {
+                        const response = await walletFetch('/api/bd/presence', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: breakButton.dataset.action })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to update work status.');
+                        renderBusinessDevelopmentPresence(data.presence);
+                        if (feedback) feedback.textContent = 'Work status updated.';
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const hoursForm = document.getElementById('bd-office-hours-form');
+            if (hoursForm && hoursForm.dataset.listenerAttached !== 'true') {
+                hoursForm.dataset.listenerAttached = 'true';
+                hoursForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('bd-presence-feedback');
+                    try {
+                        const response = await walletFetch('/api/bd/presence', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                action: 'SET_OFFICE_HOURS',
+                                office_start: document.getElementById('bd-office-start')?.value,
+                                office_end: document.getElementById('bd-office-end')?.value,
+                                timezone: document.getElementById('bd-timezone')?.value.trim()
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to save office hours.');
+                        renderBusinessDevelopmentPresence(data.presence);
+                        if (feedback) feedback.textContent = 'Office hours saved.';
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const noteForm = document.getElementById('bd-note-form');
+            if (noteForm && noteForm.dataset.listenerAttached !== 'true') {
+                noteForm.dataset.listenerAttached = 'true';
+                noteForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    if (!businessDevelopmentSelectedCreator) return;
+                    try {
+                        const response = await walletFetch('/api/bd/notes', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                creator_wallet: businessDevelopmentSelectedCreator,
+                                body: document.getElementById('bd-note-body')?.value.trim()
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to save private note.');
+                        document.getElementById('bd-note-body').value = '';
+                        await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
+                    } catch (error) {
                         alert(error.message);
                     }
-                };
-            } catch (error) {
-                console.error(error);
-                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                });
+            }
+            const messageForm = document.getElementById('bd-message-form');
+            if (messageForm && messageForm.dataset.listenerAttached !== 'true') {
+                messageForm.dataset.listenerAttached = 'true';
+                messageForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('bd-message-feedback');
+                    if (!businessDevelopmentSelectedCreator) {
+                        if (feedback) feedback.textContent = 'Select an assigned creator first.';
+                        return;
+                    }
+                    try {
+                        const response = await walletFetch('/api/bd/messages', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                creator_wallet: businessDevelopmentSelectedCreator,
+                                body: document.getElementById('bd-message-body')?.value.trim()
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to send private creator message.');
+                        document.getElementById('bd-message-body').value = '';
+                        if (feedback) feedback.textContent = 'Message sent to the assigned creator.';
+                        await loadBusinessDevelopmentMessages(businessDevelopmentSelectedCreator);
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const promoForm = document.getElementById('bd-promo-request-form');
+            if (promoForm && promoForm.dataset.listenerAttached !== 'true') {
+                promoForm.dataset.listenerAttached = 'true';
+                promoForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('bd-promo-feedback');
+                    if (!businessDevelopmentSelectedCreator) {
+                        if (feedback) feedback.textContent = 'Select an assigned creator to receive the requested promo accounts.';
+                        return;
+                    }
+                    try {
+                        const response = await walletFetch('/api/bd/promo-requests', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                creator_wallet: businessDevelopmentSelectedCreator,
+                                plan_id: Number(document.getElementById('bd-promo-plan')?.value),
+                                quantity: Number(document.getElementById('bd-promo-quantity')?.value),
+                                reason: document.getElementById('bd-promo-reason')?.value.trim()
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to submit promo account request.');
+                        if (feedback) feedback.textContent = 'Request submitted for admin review.';
+                        promoForm.reset();
+                        await loadBusinessDevelopmentPromoRequests();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
             }
         }
 
@@ -8412,6 +9824,317 @@ let connectedWallet = null;
 
         async function loadAdminPromoManagement() {
             await Promise.all([loadAdminPromoPlans(), loadAdminPromoCodes(), loadAdminLevelTwoSettings()]);
+        }
+
+        async function sendAdminBusinessDevelopmentAction(url, body) {
+            const authorization = await signedTradeAuthorization();
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...authorization, ...body })
+            });
+            const data = await readAdminApiResponse(response, url);
+            if (!response.ok) throw new Error(data.error || 'Unable to complete administrator action.');
+            return data;
+        }
+
+        async function loadAdminBusinessDevelopment() {
+            await Promise.all([
+                loadAdminBusinessDevelopmentStaff(),
+                loadAdminBusinessDevelopmentCreators(),
+                loadAdminStaffWorkIps(),
+                loadAdminBusinessDevelopmentPromoRequests(),
+                loadAdminBusinessDevelopmentConversations()
+            ]);
+            attachAdminBusinessDevelopmentHandlers();
+        }
+
+        async function loadAdminBusinessDevelopmentStaff() {
+            const container = document.getElementById('admin-bd-staff-list');
+            const select = document.getElementById('admin-bd-officer');
+            if (!container) return;
+            try {
+                const response = await walletFetch('/api/admin/business-development/staff');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load Business Development staff.');
+                const staff = data.staff || [];
+                if (select) select.innerHTML = staff.length
+                    ? `<option value="">Select an officer</option>${staff.map(member => `<option value="${escapeHTML(member.wallet_address)}">${escapeHTML(member.wallet_address)}</option>`).join('')}`
+                    : '<option value="">No active officers</option>';
+                container.innerHTML = staff.length ? staff.map(member => `
+                    <article class="support-ticket-card admin-support-staff-card">
+                        <div><strong>${escapeHTML(member.role_name || 'Business Development')}</strong><p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>
+                        ${Number(member.assigned_creators) || 0} assigned creators · Last activity ${escapeHTML(member.last_activity ? new Date(member.last_activity).toLocaleString() : 'none')}</p></div>
+                    </article>`).join('') : '<p class="account-chart-empty">No active Business Development officers.</p>';
+            } catch (error) {
+                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function loadAdminBusinessDevelopmentCreators() {
+            const select = document.getElementById('admin-bd-creator');
+            const container = document.getElementById('admin-bd-creators-list');
+            if (!select || !container) return;
+            try {
+                const response = await walletFetch('/api/admin/business-development/creators');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load creator assignments.');
+                const creators = data.creators || [];
+                select.innerHTML = creators.length
+                    ? `<option value="">Select a creator</option>${creators.map(creator => `<option value="${escapeHTML(creator.wallet_address)}">${escapeHTML(creator.username)}${creator.officer_wallet ? ` · assigned to ${escapeHTML(creator.officer_username || creator.officer_wallet)}` : ''}</option>`).join('')}`
+                    : '<option value="">No creator profiles</option>';
+                container.innerHTML = creators.length ? creators.map(creator => `
+                    <article class="support-ticket-card">
+                        <strong>${escapeHTML(creator.username)}</strong>
+                        <p class="support-ticket-meta"><code>${escapeHTML(creator.wallet_address)}</code> · ${escapeHTML(creator.creator_status || 'Creator profile')} · ${Number(creator.referral_pct) || 0}% referral rate · ${creator.officer_wallet ? `Officer ${escapeHTML(creator.officer_username || creator.officer_wallet)}` : 'Unassigned'}</p>
+                        ${creator.officer_wallet ? `<button class="btn-sell" type="button" data-bd-assignment-remove="${escapeHTML(creator.wallet_address)}">Unassign</button>` : ''}
+                    </article>`).join('') : '<p class="account-chart-empty">No creator profiles are available to assign.</p>';
+            } catch (error) {
+                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function loadAdminStaffWorkIps() {
+            const container = document.getElementById('admin-staff-work-ips');
+            const attemptsContainer = document.getElementById('admin-staff-ip-attempts');
+            if (!container || !attemptsContainer) return;
+            try {
+                const response = await walletFetch('/api/admin/staff-work-ips');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load approved staff locations.');
+                container.innerHTML = data.staff?.length ? data.staff.map(member => {
+                    const addresses = String(member.approved_ips || '').split(',').filter(Boolean);
+                    return `<article class="support-ticket-card"><strong>${escapeHTML(member.role)} · ${escapeHTML(member.wallet_address)}</strong><p class="support-ticket-meta">${addresses.length ? addresses.map(ip => `<span><code>${escapeHTML(ip)}</code> <button type="button" class="btn-sell" data-staff-ip-remove-wallet="${escapeHTML(member.wallet_address)}" data-staff-ip-remove-address="${escapeHTML(ip)}">Remove</button></span>`).join('<br>') : 'No approved locations yet'}</p>${addresses.length < 2 ? `<form class="admin-search-form" data-staff-ip-approve-form="${escapeHTML(member.wallet_address)}"><label>Approve IP <input type="text" inputmode="decimal" maxlength="45" required></label><button class="btn-wallet" type="submit">Approve location</button></form>` : '<small>Maximum of two locations reached.</small>'}</article>`;
+                }).join('') : '<p class="account-chart-empty">No active Support or BD staff.</p>';
+                attemptsContainer.innerHTML = data.attempts?.length ? `<h3>Unapproved location attempts</h3>${data.attempts.map(attempt => `<article class="support-ticket-card"><strong>${escapeHTML(attempt.wallet_address)}</strong><p class="support-ticket-meta"><code>${escapeHTML(attempt.ip_address)}</code> · ${Number(attempt.attempt_count)} attempts · Last ${escapeHTML(new Date(attempt.last_attempt_at).toLocaleString())}</p><button type="button" class="btn-wallet" data-staff-ip-approve-wallet="${escapeHTML(attempt.wallet_address)}" data-staff-ip-approve-address="${escapeHTML(attempt.ip_address)}">Approve this IP</button></article>`).join('')}` : '<p class="account-chart-empty">No unapproved staff location attempts.</p>';
+            } catch (error) {
+                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                attemptsContainer.replaceChildren();
+            }
+        }
+
+        async function loadAdminBusinessDevelopmentPromoRequests() {
+            const container = document.getElementById('admin-bd-promo-requests');
+            if (!container) return;
+            try {
+                const response = await walletFetch('/api/admin/business-development/promo-requests');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load promo requests.');
+                container.innerHTML = data.requests?.length ? data.requests.map(request => {
+                    let codes = [];
+                    try { codes = JSON.parse(request.issued_codes_json || '[]'); } catch (error) { console.error(error); }
+                    return `<article class="support-ticket-card"><strong>${escapeHTML(request.requester_role)} request · ${escapeHTML(request.plan_name)} × ${Number(request.quantity)}</strong><p class="support-ticket-meta">${escapeHTML(request.requester_username || request.requester_wallet)}${request.creator_username ? ` for @${escapeHTML(request.creator_username)}` : ''} · ${escapeHTML(request.status)} · ${escapeHTML(new Date(request.created_at).toLocaleString())}</p><p>${escapeHTML(request.reason)}</p>${codes.length ? `<p>Codes: ${codes.map(code => `<code>${escapeHTML(code)}</code>`).join(' ')}</p>` : request.status === 'PENDING' ? `<div class="support-ticket-buttons"><button class="btn-wallet" type="button" data-bd-promo-action="APPROVE" data-bd-promo-request="${Number(request.id)}">Approve and issue codes</button><button class="btn-sell" type="button" data-bd-promo-action="REJECT" data-bd-promo-request="${Number(request.id)}">Reject</button></div>` : ''}</article>`;
+                }).join('') : '<p class="account-chart-empty">No promo account requests.</p>';
+            } catch (error) {
+                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function loadAdminBusinessDevelopmentConversations() {
+            const container = document.getElementById('admin-bd-conversation-list');
+            if (!container) return;
+            try {
+                const response = await walletFetch('/api/admin/business-development/messages');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load private conversations.');
+                container.innerHTML = data.conversations?.length ? data.conversations.map(conversation => `
+                    <button class="bd-creator-card" type="button" data-admin-bd-conversation="${escapeHTML(conversation.id)}" aria-pressed="${String(conversation.id === adminBusinessDevelopmentConversationId)}">
+                        <span><strong>${escapeHTML(conversation.creator_username || conversation.creator_wallet)}</strong><br><small>Officer ${escapeHTML(conversation.officer_wallet)}</small></span>
+                        <small>${escapeHTML(conversation.last_message || 'No messages yet')}</small>
+                    </button>`).join('') : '<p class="account-chart-empty">No Business Development conversations yet.</p>';
+                container.onclick = async event => {
+                    const button = event.target.closest('[data-admin-bd-conversation]');
+                    if (!button) return;
+                    adminBusinessDevelopmentConversationId = button.dataset.adminBdConversation;
+                    container.querySelectorAll('[data-admin-bd-conversation]').forEach(item =>
+                        item.setAttribute('aria-pressed', String(item.dataset.adminBdConversation === adminBusinessDevelopmentConversationId))
+                    );
+                    await loadAdminBusinessDevelopmentConversation();
+                };
+                if (adminBusinessDevelopmentConversationId) await loadAdminBusinessDevelopmentConversation();
+            } catch (error) {
+                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function loadAdminBusinessDevelopmentConversation() {
+            if (!adminBusinessDevelopmentConversationId) return;
+            const response = await walletFetch(`/api/admin/business-development/messages?conversation_id=${encodeURIComponent(adminBusinessDevelopmentConversationId)}`);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Unable to load private conversation.');
+            adminBusinessDevelopmentCreatorWallet = data.conversation.creator_wallet;
+            renderBusinessDevelopmentMessages(document.getElementById('admin-bd-messages-list'), data.messages);
+            const notesResponse = await walletFetch(`/api/admin/business-development/notes?creator_wallet=${encodeURIComponent(adminBusinessDevelopmentCreatorWallet)}`);
+            const notesData = await notesResponse.json();
+            if (!notesResponse.ok) throw new Error(notesData.error || 'Unable to load private internal notes.');
+            const notes = document.getElementById('admin-bd-notes-list');
+            if (notes) {
+                notes.innerHTML = notesData.notes?.length
+                    ? notesData.notes.map(note => `<article class="support-ticket-card"><strong>${escapeHTML(note.author_role === 'ADMIN' ? 'Administrator' : 'BD officer')}</strong><p>${escapeHTML(note.body)}</p><p class="support-ticket-meta">${escapeHTML(new Date(note.created_at).toLocaleString())}</p></article>`).join('')
+                    : '<p class="account-chart-empty">No private notes yet.</p>';
+            }
+        }
+
+        function attachAdminBusinessDevelopmentHandlers() {
+            const assignmentForm = document.getElementById('admin-bd-assignment-form');
+            if (assignmentForm && assignmentForm.dataset.listenerAttached !== 'true') {
+                assignmentForm.dataset.listenerAttached = 'true';
+                assignmentForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('admin-bd-assignment-feedback');
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/business-development/assignments', {
+                            creator_wallet: document.getElementById('admin-bd-creator')?.value,
+                            officer_wallet: document.getElementById('admin-bd-officer')?.value,
+                            action: 'ASSIGN'
+                        });
+                        if (feedback) feedback.textContent = 'Creator assigned.';
+                        await loadAdminBusinessDevelopmentCreators();
+                        await loadAdminBusinessDevelopmentStaff();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const promoContainer = document.getElementById('admin-bd-promo-requests');
+            if (promoContainer && promoContainer.dataset.listenerAttached !== 'true') {
+                promoContainer.dataset.listenerAttached = 'true';
+                promoContainer.addEventListener('click', async event => {
+                    const button = event.target.closest('[data-bd-promo-action]');
+                    if (!button) return;
+                    try {
+                        const result = await sendAdminBusinessDevelopmentAction('/api/admin/business-development/promo-requests/action', {
+                            request_id: Number(button.dataset.bdPromoRequest), action: button.dataset.bdPromoAction
+                        });
+                        if (result.codes?.length) alert(`Issued promo codes: ${result.codes.join(', ')}`);
+                        await loadAdminBusinessDevelopmentPromoRequests();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+            }
+            const ipContainer = document.getElementById('admin-staff-work-ips');
+            if (ipContainer && ipContainer.dataset.listenerAttached !== 'true') {
+                ipContainer.dataset.listenerAttached = 'true';
+                ipContainer.addEventListener('submit', async event => {
+                    const form = event.target.closest('[data-staff-ip-approve-form]');
+                    if (!form) return;
+                    event.preventDefault();
+                    const ipAddress = form.querySelector('input')?.value.trim();
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-work-ips/action', {
+                            staff_wallet: form.dataset.staffIpApproveForm, ip_address: ipAddress, action: 'APPROVE'
+                        });
+                        await loadAdminStaffWorkIps();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+                ipContainer.addEventListener('click', async event => {
+                    const button = event.target.closest('[data-staff-ip-remove-wallet]');
+                    if (!button) return;
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-work-ips/action', {
+                            staff_wallet: button.dataset.staffIpRemoveWallet,
+                            ip_address: button.dataset.staffIpRemoveAddress,
+                            action: 'REMOVE'
+                        });
+                        await loadAdminStaffWorkIps();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+            }
+            const attemptsContainer = document.getElementById('admin-staff-ip-attempts');
+            if (attemptsContainer && attemptsContainer.dataset.listenerAttached !== 'true') {
+                attemptsContainer.dataset.listenerAttached = 'true';
+                attemptsContainer.addEventListener('click', async event => {
+                    const button = event.target.closest('[data-staff-ip-approve-wallet]');
+                    if (!button) return;
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/staff-work-ips/action', {
+                            staff_wallet: button.dataset.staffIpApproveWallet,
+                            ip_address: button.dataset.staffIpApproveAddress,
+                            action: 'APPROVE'
+                        });
+                        await loadAdminStaffWorkIps();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+            }
+            const creatorsContainer = document.getElementById('admin-bd-creators-list');
+            if (creatorsContainer && creatorsContainer.dataset.listenerAttached !== 'true') {
+                creatorsContainer.dataset.listenerAttached = 'true';
+                creatorsContainer.addEventListener('click', async event => {
+                    const button = event.target.closest('[data-bd-assignment-remove]');
+                    if (!button) return;
+                    try {
+                        await sendAdminBusinessDevelopmentAction('/api/admin/business-development/assignments', {
+                            creator_wallet: button.dataset.bdAssignmentRemove, action: 'REMOVE'
+                        });
+                        await loadAdminBusinessDevelopmentCreators();
+                        await loadAdminBusinessDevelopmentStaff();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                });
+            }
+            const adminMessageForm = document.getElementById('admin-bd-message-form');
+            if (adminMessageForm && adminMessageForm.dataset.listenerAttached !== 'true') {
+                adminMessageForm.dataset.listenerAttached = 'true';
+                adminMessageForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('admin-bd-message-feedback');
+                    if (!adminBusinessDevelopmentConversationId) {
+                        if (feedback) feedback.textContent = 'Select a conversation first.';
+                        return;
+                    }
+                    try {
+                        const response = await walletFetch('/api/admin/business-development/messages', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                conversation_id: adminBusinessDevelopmentConversationId,
+                                body: document.getElementById('admin-bd-message-body')?.value.trim()
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to send administrator message.');
+                        document.getElementById('admin-bd-message-body').value = '';
+                        await loadAdminBusinessDevelopmentConversation();
+                        await loadAdminBusinessDevelopmentConversations();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const adminNoteForm = document.getElementById('admin-bd-note-form');
+            if (adminNoteForm && adminNoteForm.dataset.listenerAttached !== 'true') {
+                adminNoteForm.dataset.listenerAttached = 'true';
+                adminNoteForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('admin-bd-message-feedback');
+                    if (!adminBusinessDevelopmentCreatorWallet) {
+                        if (feedback) feedback.textContent = 'Select a conversation first.';
+                        return;
+                    }
+                    try {
+                        const response = await walletFetch('/api/admin/business-development/notes', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                creator_wallet: adminBusinessDevelopmentCreatorWallet,
+                                body: document.getElementById('admin-bd-note-body')?.value.trim()
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to save private note.');
+                        document.getElementById('admin-bd-note-body').value = '';
+                        await loadAdminBusinessDevelopmentConversation();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
         }
 
         async function loadAdminPromoPlans() {
@@ -9988,15 +11711,16 @@ let connectedWallet = null;
             }
 
             const authorization = await signedTradeAuthorization();
+            const bdInviteCode = new URLSearchParams(window.location.search).get('bd') || '';
             const res = await fetch('/api/user/profile', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...authorization, username, discount_code })
+                body: JSON.stringify({ ...authorization, username, discount_code, bd_invite_code: bdInviteCode })
             });
             const data = await res.json();
 
             if (data.success) {
-                alert("Profile saved successfully!");
+                alert(data.message || "Profile saved successfully!");
                 loadUserProfile(connectedWallet);
             } else {
                 alert("Error: " + data.error);
