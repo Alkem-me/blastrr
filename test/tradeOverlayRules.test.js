@@ -9,6 +9,7 @@ const {
 const appHtml = fs.readFileSync('public/app.html', 'utf8');
 const appJs = fs.readFileSync('public/js/app.js', 'utf8');
 const appCss = fs.readFileSync('public/css/app.css', 'utf8');
+const cryptoMarkets = JSON.parse(fs.readFileSync('public/config/markets.json', 'utf8'));
 
 test('trade overlay edit rules load before the terminal application', () => {
   assert.ok(appHtml.indexOf('/js/tradeOverlayRules.js') < appHtml.indexOf('/js/app.js'));
@@ -46,9 +47,12 @@ test('trade chart edits reject invalid identities, fields, and prices', () => {
   }
 });
 
-test('crypto overlay price labels round to seven significant digits without changing trade prices', () => {
-  assert.equal(formatTradeOverlayPriceLabel(61280.8941, { asset_class: 'CRYPTO' }, 'en-US'), '61,280.89');
-  assert.equal(formatTradeOverlayPriceLabel(0.00012345678, { asset_class: 'CRYPTO' }, 'en-US'), '0.0001234568');
+test('crypto overlay prices stay neat when config omits asset class, while Forex respects pip precision', () => {
+  const btcMarket = cryptoMarkets.find(market => market.pair === 'BTCUSDT');
+  assert.ok(btcMarket);
+  assert.equal(formatTradeOverlayPriceLabel(61532.95621825, btcMarket, 'en-US'), '61,532.96');
+  assert.equal(formatTradeOverlayPriceLabel(60512.96378176, btcMarket, 'en-US'), '60,512.96');
+  assert.equal(formatTradeOverlayPriceLabel(0.00012345678, { type: 'SPOT' }, 'en-US'), '0.0001234568');
   assert.equal(formatTradeOverlayPriceLabel(1.23456789, { asset_class: 'FOREX', pip_size: 0.0001 }, 'en-US'), '1.23457');
 });
 
