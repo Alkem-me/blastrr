@@ -89,7 +89,8 @@ test('support wallets are constrained server-side to the isolated ticket and rev
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS support_staff_events/);
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS review_moderation_actions/);
   assert.match(serverJs, /function guardSupportStaffAccess\(wallet, req, res, next\)/);
-  assert.match(serverJs, /SUPPORT_STAFF_ALLOWED_ROUTES\.has\(`\$\{req\.method\} \$\{req\.path\}`\)/);
+  assert.match(serverJs, /const requestRoute = `\$\{req\.method\} \$\{req\.path\}`/);
+  assert.match(serverJs, /roles\?\.is_support && !SUPPORT_STAFF_ALLOWED_ROUTES\.has\(requestRoute\)/);
   assert.match(serverJs, /app\.get\('\/api\/staff\/tickets', requireWalletSession, requireSupportStaff/);
   assert.match(serverJs, /app\.post\('\/api\/staff\/tickets\/action', sensitiveLimiter, requireWalletSession, requireSupportStaff/);
   assert.match(serverJs, /app\.get\('\/api\/staff\/reviews', requireWalletSession, requireSupportStaff/);
@@ -100,7 +101,7 @@ test('support wallets are constrained server-side to the isolated ticket and rev
   assert.match(appHtml, /id="supportStaffView"/);
   assert.match(appHtml, /id="support-staff-tickets-tab"/);
   assert.match(appHtml, /id="support-staff-reviews-tab"/);
-  assert.match(appJs, /if \(currentWalletIsSupport && !currentWalletIsAdmin\) viewId = 'supportStaffView'/);
+  assert.match(appJs, /if \(!currentCustomStaffRole && currentWalletIsSupport && !currentWalletIsAdmin\) viewId = 'supportStaffView'/);
   assert.match(appJs, /body\.classList\.toggle\('support-staff-mode', enabled\)/);
   assert.match(appJs, /walletFetch\('\/api\/staff\/tickets'\)/);
   assert.match(appJs, /walletFetch\('\/api\/staff\/reviews'\)/);

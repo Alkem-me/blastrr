@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('node:net');
 const https = require('https');
 const { ethers } = require('ethers');
 const db = require('./database');
@@ -718,29 +719,219 @@ const SUPPORT_STAFF_ALLOWED_ROUTES = new Set([
   'GET /api/user/security-status',
   'GET /api/user/disclaimer-consent',
   'POST /api/user/disclaimer-consent',
+  'GET /api/staff/shift/current',
+  'POST /api/staff/shift/start',
+  'POST /api/staff/shift/heartbeat',
+  'POST /api/staff/shift/presence',
+  'POST /api/staff/shift/justify',
+  'GET /api/staff/shift/calendar',
+  'POST /api/staff/shift/daily-entry',
+  'POST /api/staff/shift/end',
   'GET /api/staff/tickets',
   'POST /api/staff/tickets/action',
+  'POST /api/staff/tickets/accept',
   'GET /api/staff/reviews',
   'POST /api/staff/reviews/action'
 ]);
 
-function guardSupportStaffAccess(wallet, req, res, next) {
+const BUSINESS_DEVELOPMENT_ALLOWED_ROUTES = new Set([
+  'POST /api/auth/wallet-session',
+  'POST /api/auth/wallet-session/reauthorize',
+  'GET /api/auth/role',
+  'GET /api/user/security-status',
+  'GET /api/user/disclaimer-consent',
+  'POST /api/user/disclaimer-consent',
+  'GET /api/staff/shift/current',
+  'POST /api/staff/shift/start',
+  'POST /api/staff/shift/heartbeat',
+  'POST /api/staff/shift/presence',
+  'POST /api/staff/shift/justify',
+  'GET /api/staff/shift/calendar',
+  'POST /api/staff/shift/daily-entry',
+  'POST /api/staff/shift/end',
+  'GET /api/bd/workspace',
+  'GET /api/bd/creators',
+  'GET /api/bd/creator',
+  'POST /api/bd/presence',
+  'POST /api/bd/activity',
+  'POST /api/bd/notes',
+  'GET /api/bd/messages',
+  'POST /api/bd/messages',
+  'GET /api/bd/promo-requests',
+  'POST /api/bd/promo-requests'
+]);
+
+const CUSTOM_STAFF_SHARED_ROUTES = new Set([
+  'POST /api/auth/wallet-session',
+  'POST /api/auth/wallet-session/reauthorize',
+  'GET /api/auth/role',
+  'GET /api/user/security-status',
+  'GET /api/user/disclaimer-consent',
+  'POST /api/user/disclaimer-consent',
+  'GET /api/staff/shift/current',
+  'POST /api/staff/shift/start',
+  'POST /api/staff/shift/heartbeat',
+  'POST /api/staff/shift/presence',
+  'POST /api/staff/shift/justify',
+  'GET /api/staff/shift/calendar',
+  'POST /api/staff/shift/daily-entry',
+  'POST /api/staff/shift/end'
+]);
+const STAFF_CULTURE_AGREEMENT_VERSION = 'blastrr-life-culture-2026-12-01-v1';
+const STAFF_SHIFT_HOUR_MS = 60 * 60 * 1000;
+const CUSTOM_STAFF_VIEW_KEYS = new Set([
+  'support_tickets',
+  'support_reviews',
+  'business_development',
+  'staff_activity'
+]);
+
+function getCustomStaffRole(wallet, callback) {
   const walletPredicate = getWalletType(wallet) === 'SOLANA'
-    ? 's.wallet_address = ?'
-    : 'LOWER(s.wallet_address) = LOWER(?)';
-  db.get(
-    `SELECT 1 FROM support_staff s
-     WHERE ${walletPredicate} AND s.active = 1
-       AND NOT EXISTS (SELECT 1 FROM admins a WHERE LOWER(a.wallet_address) = LOWER(s.wallet_address))`,
+    ? 'a.wallet_address = ?'
+    : 'LOWER(a.wallet_address) = LOWER(?)';
+  db.all(
+    `SELECT r.id, r.name, v.view_key
+     FROM custom_staff_assignments a
+     JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+     LEFT JOIN custom_staff_role_views v ON v.role_id = r.id
+     WHERE ${walletPredicate} AND a.active = 1
+     ORDER BY v.view_key`,
     [wallet],
-    (err, staff) => {
-      if (err) return res.status(500).json({ error: 'Unable to verify support staff access.' });
-      if (staff && !SUPPORT_STAFF_ALLOWED_ROUTES.has(`${req.method} ${req.path}`)) {
-        return res.status(403).json({ error: 'Support staff may only access support tickets and reviews.' });
-      }
-      next();
+    (err, rows) => {
+      if (err) return callback(err);
+      if (!rows?.length) return callback(null, null);
+      callback(null, {
+        id: rows[0].id,
+        name: rows[0].name,
+        views: [...new Set(rows.map(row => row.view_key).filter(Boolean))]
+      });
     }
   );
+}
+
+function getCustomStaffViewForRoute(method, routePath) {
+  if (method === 'GET' && routePath === '/api/staff/tickets') return 'support_tickets';
+  if (method === 'POST' && ['/api/staff/tickets/action', '/api/staff/tickets/accept'].includes(routePath)) return 'support_tickets';
+  if (method === 'GET' && routePath === '/api/staff/reviews') return 'support_reviews';
+  if (method === 'POST' && routePath === '/api/staff/reviews/action') return 'support_reviews';
+  if (method === 'GET' && routePath === '/api/admin/staff-shifts') return 'staff_activity';
+  if (method === 'GET' && routePath === '/api/admin/staff-shifts/calendar') return 'staff_activity';
+  if (method === 'POST' && routePath === '/api/admin/staff-shifts/settings') return 'staff_activity';
+  if (routePath.startsWith('/api/bd/')) return 'business_development';
+  return null;
+}
+
+function guardSupportStaffAccess(wallet, req, res, next) {
+  const walletPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT
+       EXISTS (SELECT 1 FROM admins WHERE ${walletPredicate.replaceAll('wallet_address', 'admins.wallet_address')}) AS is_admin,
+       EXISTS (SELECT 1 FROM support_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'support_staff.wallet_address')} AND active = 1) AS is_support,
+       (EXISTS (SELECT 1 FROM business_development_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1)
+         OR EXISTS (SELECT 1 FROM custom_staff_assignments a
+           JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+           JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+           WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1)) AS is_bd,
+       EXISTS (SELECT 1 FROM custom_staff_assignments a
+         JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_custom`,
+    [wallet, wallet, wallet, wallet, wallet],
+    (err, roles) => {
+      if (err) return res.status(500).json({ error: 'Unable to verify staff access.' });
+      if (roles?.is_admin) return next();
+      const requestRoute = `${req.method} ${req.path}`;
+      const continueToRoute = () => {
+        if (roles?.is_support || roles?.is_bd || roles?.is_custom) {
+          req.staffRoleLabel = roles.is_support
+            ? 'SUPPORT'
+            : roles.is_bd
+              ? 'BUSINESS_DEVELOPMENT'
+              : 'CUSTOM_STAFF';
+          return recordStaffActivityRequest(req, res, next);
+        }
+        next();
+      };
+      if (roles?.is_custom) {
+        if (CUSTOM_STAFF_SHARED_ROUTES.has(requestRoute)) return continueToRoute();
+        return getCustomStaffRole(wallet, (roleErr, customRole) => {
+          if (roleErr) return res.status(500).json({ error: 'Unable to verify custom staff role access.' });
+          const routeView = getCustomStaffViewForRoute(req.method, req.path);
+          if (customRole && routeView && customRole.views.includes(routeView)) return continueToRoute();
+          return res.status(403).json({ error: 'This staff role does not have access to that workspace.' });
+        });
+      }
+      if (roles?.is_support && !SUPPORT_STAFF_ALLOWED_ROUTES.has(requestRoute)) {
+        return res.status(403).json({ error: 'Support staff may only access support tickets and reviews.' });
+      }
+      if (roles?.is_bd && !BUSINESS_DEVELOPMENT_ALLOWED_ROUTES.has(requestRoute)) {
+        return res.status(403).json({ error: 'Business Development staff may only access their assigned creator workspace.' });
+      }
+      continueToRoute();
+    }
+  );
+}
+
+function enforceStaffWorkIp(wallet, ipAddress, allowFirstLocation, res, next) {
+  const walletPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT
+       EXISTS (SELECT 1 FROM admins WHERE ${walletPredicate.replaceAll('wallet_address', 'admins.wallet_address')}) AS is_admin,
+       EXISTS (SELECT 1 FROM support_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'support_staff.wallet_address')} AND active = 1) AS is_support,
+       (EXISTS (SELECT 1 FROM business_development_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1)
+         OR EXISTS (SELECT 1 FROM custom_staff_assignments a
+           JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+           JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+           WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1)) AS is_bd,
+       EXISTS (SELECT 1 FROM custom_staff_assignments a
+         JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_custom`,
+    [wallet, wallet, wallet, wallet, wallet],
+    (roleErr, roles) => {
+      if (roleErr) return res.status(500).json({ error: 'Unable to verify staff network access.' });
+      if (roles?.is_admin || (!roles?.is_support && !roles?.is_bd && !roles?.is_custom)) return next();
+      db.get(
+        `SELECT COUNT(*) AS approved_count,
+                MAX(CASE WHEN ip_address = ? THEN 1 ELSE 0 END) AS is_approved
+         FROM staff_work_ips WHERE ${walletPredicate}`,
+        [ipAddress, wallet],
+        (lookupErr, state) => {
+          if (lookupErr) return res.status(500).json({ error: 'Unable to verify approved staff work locations.' });
+          if (Number(state?.is_approved) === 1) return next();
+          if (allowFirstLocation && Number(state?.approved_count) === 0 && ipAddress !== 'unknown') {
+            return db.run(
+              `INSERT OR IGNORE INTO staff_work_ips (wallet_address, ip_address, approved_by)
+               VALUES (?, ?, 'FIRST_SIGN_IN')`,
+              [wallet, ipAddress],
+              insertErr => {
+                if (insertErr) return res.status(500).json({ error: 'Unable to register the first staff work location.' });
+                enforceStaffWorkIp(wallet, ipAddress, false, res, next);
+              }
+            );
+          }
+          db.run(
+            'INSERT INTO staff_ip_access_attempts (wallet_address, ip_address) VALUES (?, ?)',
+            [wallet, ipAddress],
+            attemptErr => {
+              if (attemptErr) return res.status(500).json({ error: 'Unable to record the unapproved staff location.' });
+              res.status(403).json({
+                error: 'This Support or Business Development wallet may only sign in from its approved work locations. Ask an administrator to approve this location.',
+                staff_work_ip_blocked: true
+              });
+            }
+          );
+        }
+      );
+    }
+  );
+}
+
+function enforceStaffWorkIpAtLogin(req, res, next) {
+  enforceStaffWorkIp(req.walletAddress, req.ip || 'unknown', true, res, next);
 }
 
 function requireWalletSession(req, res, next) {
@@ -771,7 +962,9 @@ function requireWalletSession(req, res, next) {
         req.walletSessionTokenHash = tokenHash;
         req.walletSessionReauthenticatedAt = session.reauthenticated_at;
         req.walletSessionIdleMs = Math.max(0, Date.now() - Number(session.last_seen_at));
-        guardSupportStaffAccess(req.walletAddress, req, res, next);
+        enforceStaffWorkIp(req.walletAddress, req.ip || 'unknown', false, res, () =>
+          guardSupportStaffAccess(req.walletAddress, req, res, next)
+        );
       });
     }
   );
@@ -781,16 +974,49 @@ function requireSupportStaff(req, res, next) {
   const walletPredicate = req.walletType === 'SOLANA'
     ? 'wallet_address = ?'
     : 'LOWER(wallet_address) = LOWER(?)';
+  const customView = req.path === '/api/staff/tickets' ||
+    req.path === '/api/staff/tickets/action' ||
+    req.path === '/api/staff/tickets/accept'
+    ? 'support_tickets'
+    : 'support_reviews';
   db.get(
     `SELECT role FROM support_staff
-     WHERE ${walletPredicate} AND active = 1`,
-    [req.walletAddress],
+     WHERE ${walletPredicate} AND active = 1
+     UNION ALL
+     SELECT 'CUSTOM_SUPPORT' AS role FROM custom_staff_assignments a
+     JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+     JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = ?
+     WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1
+     LIMIT 1`,
+    [req.walletAddress, customView, req.walletAddress],
     (err, staff) => {
       if (err) return res.status(500).json({ error: 'Unable to verify support staff role.' });
-      if (!staff || staff.role !== 'SUPPORT') {
+      if (!staff || !['SUPPORT', 'CUSTOM_SUPPORT'].includes(staff.role)) {
         return res.status(403).json({ error: 'Support staff access required.' });
       }
-      next();
+      requireActiveStaffShift(req, res, next);
+    }
+  );
+}
+
+function requireBusinessDevelopmentStaff(req, res, next) {
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT 1 FROM business_development_staff
+     WHERE ${walletPredicate} AND active = 1
+     UNION ALL
+     SELECT 1 FROM custom_staff_assignments a
+     JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+     JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+     WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1
+     LIMIT 1`,
+    [req.walletAddress, req.walletAddress],
+    (err, staff) => {
+      if (err) return res.status(500).json({ error: 'Unable to verify Business Development role.' });
+      if (!staff) return res.status(403).json({ error: 'Business Development staff access required.' });
+      requireActiveStaffShift(req, res, next);
     }
   );
 }
@@ -811,6 +1037,444 @@ function requireAdminSession(req, res, next) {
       next();
     }
   );
+}
+
+function requireAnyStaff(req, res, next) {
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT
+       EXISTS (SELECT 1 FROM support_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'support_staff.wallet_address')} AND active = 1)
+       OR EXISTS (SELECT 1 FROM business_development_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1)
+       OR EXISTS (SELECT 1 FROM custom_staff_assignments a
+         JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_staff`,
+    [req.walletAddress, req.walletAddress, req.walletAddress],
+    (err, row) => {
+      if (err) return res.status(500).json({ error: 'Unable to verify staff access.' });
+      if (!row?.is_staff) return res.status(403).json({ error: 'Staff access required.' });
+      next();
+    }
+  );
+}
+
+function getStaffShiftHours(shift, now, callback) {
+  db.all(
+    `SELECT hour_index, active_seconds, inactive_seconds, justification, justification_submitted_at
+     FROM staff_shift_hourly_activity WHERE shift_id = ? ORDER BY hour_index`,
+    [shift.id],
+    (err, rows) => {
+      if (err) return callback(err);
+      const durationMs = Math.max(0, Number(shift.ended_at || now) - Number(shift.started_at));
+      const completedHours = Math.floor(durationMs / STAFF_SHIFT_HOUR_MS);
+      const hours = (rows || []).map(row => {
+        const activeSeconds = Number(row.active_seconds) || 0;
+        const inactiveSeconds = Number(row.inactive_seconds) || 0;
+        const totalSeconds = activeSeconds + inactiveSeconds;
+        return {
+          ...row,
+          active_seconds: activeSeconds,
+          inactive_seconds: inactiveSeconds,
+          total_seconds: totalSeconds,
+          active_percent: totalSeconds ? Math.round((activeSeconds / totalSeconds) * 1000) / 10 : null,
+          below_target: totalSeconds > 0 &&
+            (activeSeconds / totalSeconds) * 100 < Number(shift.target_active_percent)
+        };
+      });
+      const pendingHourNotes = hours.filter(hour =>
+        Number(hour.hour_index) < completedHours &&
+        hour.below_target &&
+        !String(hour.justification || '').trim()
+      );
+      callback(null, { hours, pending_hour_notes: pendingHourNotes });
+    }
+  );
+}
+
+function getStaffShiftSnapshot(wallet, callback) {
+  const walletPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT * FROM staff_shifts WHERE ${walletPredicate} AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
+    [wallet],
+    (err, shift) => {
+      if (err) return callback(err);
+      if (!shift) return callback(null, null);
+      getStaffShiftHours(shift, Date.now(), (hoursErr, result) => {
+        if (hoursErr) return callback(hoursErr);
+        const safeShift = Object.fromEntries(
+          Object.entries(shift).filter(([key]) => key !== 'session_token_hash')
+        );
+        const activeSeconds = Number(shift.active_seconds) || 0;
+        const inactiveSeconds = Number(shift.inactive_seconds) || 0;
+        const totalSeconds = activeSeconds + inactiveSeconds;
+        callback(null, {
+          ...safeShift,
+          active_seconds: activeSeconds,
+          inactive_seconds: inactiveSeconds,
+          total_seconds: totalSeconds,
+          active_percent: totalSeconds ? Math.round((activeSeconds / totalSeconds) * 1000) / 10 : null,
+          hours: result.hours,
+          pending_hour_notes: result.pending_hour_notes
+        });
+      });
+    }
+  );
+}
+
+function getStaffShiftPeriodSummaries(wallet, callback) {
+  const walletPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  const now = Date.now();
+  const weekStart = now - 7 * 24 * STAFF_SHIFT_HOUR_MS;
+  const monthStart = now - 30 * 24 * STAFF_SHIFT_HOUR_MS;
+  db.get(
+    `SELECT
+       SUM(CASE WHEN started_at >= ? THEN active_seconds ELSE 0 END) AS week_active,
+       SUM(CASE WHEN started_at >= ? THEN inactive_seconds ELSE 0 END) AS week_inactive,
+       SUM(active_seconds) AS month_active,
+       SUM(inactive_seconds) AS month_inactive
+     FROM staff_shifts
+     WHERE ${walletPredicate} AND started_at >= ?`,
+    [weekStart, weekStart, wallet, monthStart],
+    (err, row) => {
+      if (err) return callback(err);
+      const summarize = (active, inactive) => {
+        const activeSeconds = Number(active) || 0;
+        const inactiveSeconds = Number(inactive) || 0;
+        const totalSeconds = activeSeconds + inactiveSeconds;
+        return {
+          active_seconds: activeSeconds,
+          inactive_seconds: inactiveSeconds,
+          total_seconds: totalSeconds,
+          active_percent: totalSeconds ? Math.round((activeSeconds / totalSeconds) * 1000) / 10 : null
+        };
+      };
+      callback(null, {
+        last_7_days: summarize(row?.week_active, row?.week_inactive),
+        last_30_days: summarize(row?.month_active, row?.month_inactive)
+      });
+    }
+  );
+}
+
+function getBusinessDevelopmentSalesSummary(wallet, callback) {
+  const walletPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 'officer_wallet = ?'
+    : 'LOWER(officer_wallet) = LOWER(?)';
+  db.get(
+    `SELECT 1 FROM business_development_creator_assignments
+     WHERE ${walletPredicate} LIMIT 1`,
+    [wallet],
+    (assignmentErr, assignment) => {
+      if (assignmentErr) return callback(assignmentErr);
+      if (!assignment) return callback(null, null);
+      const now = Date.now();
+      const todayStart = new Date();
+      todayStart.setUTCHours(0, 0, 0, 0);
+      const dayStart = todayStart.getTime();
+      const priorSevenDayStart = dayStart - 7 * 24 * STAFF_SHIFT_HOUR_MS;
+      const weekStart = now - 7 * 24 * STAFF_SHIFT_HOUR_MS;
+      const priorWeekStart = weekStart - 7 * 24 * STAFF_SHIFT_HOUR_MS;
+      const monthStart = now - 30 * 24 * STAFF_SHIFT_HOUR_MS;
+      const priorMonthStart = monthStart - 30 * 24 * STAFF_SHIFT_HOUR_MS;
+      db.get(
+        `WITH RECURSIVE network(root_wallet, wallet_address, depth, path) AS (
+           SELECT a.creator_wallet, a.creator_wallet, 0, ',' || LOWER(a.creator_wallet) || ','
+           FROM business_development_creator_assignments a
+           WHERE LOWER(a.officer_wallet) = LOWER(?)
+           UNION ALL
+           SELECT network.root_wallet, child.wallet_address, network.depth + 1,
+                  network.path || LOWER(child.wallet_address) || ','
+           FROM network
+           JOIN users child ON LOWER(child.referred_by) = LOWER(network.wallet_address)
+           WHERE network.depth < 32
+             AND instr(network.path, ',' || LOWER(child.wallet_address) || ',') = 0
+             AND NOT EXISTS (
+               SELECT 1 FROM business_development_creator_assignments other
+               WHERE LOWER(other.creator_wallet) = LOWER(child.wallet_address)
+                 AND LOWER(other.officer_wallet) != LOWER(?)
+             )
+         ),
+         confirmed_sales AS (
+           SELECT DISTINCT p.tx_hash, p.amount_usdt,
+                  CAST(strftime('%s', p.created_at) AS INTEGER) * 1000 AS created_ms
+           FROM network
+           JOIN purchases p ON LOWER(p.wallet_address) = LOWER(network.wallet_address)
+           WHERE network.depth > 0 AND p.chain_id > 0 AND p.amount_usdt > 0
+             AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+             AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+         )
+         SELECT
+           SUM(CASE WHEN created_ms >= ? THEN 1 ELSE 0 END) AS daily_count,
+           SUM(CASE WHEN created_ms >= ? THEN amount_usdt ELSE 0 END) AS daily_value,
+           SUM(CASE WHEN created_ms >= ? THEN 1 ELSE 0 END) AS weekly_count,
+           SUM(CASE WHEN created_ms >= ? THEN amount_usdt ELSE 0 END) AS weekly_value,
+           SUM(CASE WHEN created_ms >= ? AND created_ms < ? THEN 1 ELSE 0 END) AS prior_week_count,
+           SUM(CASE WHEN created_ms >= ? AND created_ms < ? THEN amount_usdt ELSE 0 END) AS prior_week_value,
+           SUM(CASE WHEN created_ms >= ? THEN 1 ELSE 0 END) AS monthly_count,
+           SUM(CASE WHEN created_ms >= ? THEN amount_usdt ELSE 0 END) AS monthly_value,
+           SUM(CASE WHEN created_ms >= ? AND created_ms < ? THEN 1 ELSE 0 END) AS prior_month_count,
+           SUM(CASE WHEN created_ms >= ? AND created_ms < ? THEN amount_usdt ELSE 0 END) AS prior_month_value,
+           COUNT(*) AS all_time_count, COALESCE(SUM(amount_usdt), 0) AS all_time_value,
+           SUM(CASE WHEN created_ms >= ? AND created_ms < ? THEN amount_usdt ELSE 0 END) AS prior_7_day_value
+         FROM confirmed_sales`,
+        [
+          wallet, wallet,
+          dayStart, dayStart,
+          weekStart, weekStart,
+          priorWeekStart, priorWeekStart, weekStart, weekStart,
+          monthStart, monthStart,
+          priorMonthStart, priorMonthStart, monthStart, monthStart,
+          priorSevenDayStart, dayStart
+        ],
+        (salesErr, row) => {
+          if (salesErr) return callback(salesErr);
+          const metric = (count, value) => ({
+            count: Number(count) || 0,
+            value_usdt: Number(value) || 0
+          });
+          callback(null, {
+            daily: metric(row?.daily_count, row?.daily_value),
+            weekly: metric(row?.weekly_count, row?.weekly_value),
+            monthly: metric(row?.monthly_count, row?.monthly_value),
+            all_time: metric(row?.all_time_count, row?.all_time_value),
+            prior_week: metric(row?.prior_week_count, row?.prior_week_value),
+            prior_month: metric(row?.prior_month_count, row?.prior_month_value),
+            prior_7_day_daily_average_usdt: (Number(row?.prior_7_day_value) || 0) / 7
+          });
+        }
+      );
+    }
+  );
+}
+
+function getStaffCalendarData(wallet, month, startAt, endAt, callback) {
+  const walletPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 's.wallet_address = ?'
+    : 'LOWER(s.wallet_address) = LOWER(?)';
+  const entryPredicate = getWalletType(wallet) === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  const [year, monthNumber] = month.split('-').map(Number);
+  const firstDay = `${month}-01`;
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+  db.all(
+    `SELECT s.id, s.started_at, s.ended_at, s.target_active_percent,
+            h.hour_index, h.active_seconds, h.inactive_seconds
+     FROM staff_shifts s
+     LEFT JOIN staff_shift_hourly_activity h ON h.shift_id = s.id
+     WHERE ${walletPredicate} AND s.started_at < ?
+       AND COALESCE(s.ended_at, s.last_heartbeat_at) >= ?
+     ORDER BY s.started_at, h.hour_index`,
+    [wallet, endAt, startAt],
+    (shiftErr, rows) => {
+      if (shiftErr) return callback(shiftErr);
+      const shifts = new Map();
+      for (const row of rows || []) {
+        if (!shifts.has(row.id)) {
+          shifts.set(row.id, {
+            id: row.id,
+            started_at: row.started_at,
+            ended_at: row.ended_at,
+            target_active_percent: Number(row.target_active_percent),
+            hours: []
+          });
+        }
+        if (row.hour_index !== null) {
+          shifts.get(row.id).hours.push({
+            hour_index: Number(row.hour_index),
+            active_seconds: Number(row.active_seconds) || 0,
+            inactive_seconds: Number(row.inactive_seconds) || 0
+          });
+        }
+      }
+      db.all(
+        `SELECT id, day, entry_type, body, created_at
+         FROM staff_daily_entries WHERE ${entryPredicate} AND day BETWEEN ? AND ?
+         ORDER BY day DESC, created_at DESC`,
+        [wallet, firstDay, lastDay],
+        (entriesErr, entries) => {
+          if (entriesErr) return callback(entriesErr);
+          callback(null, { month, shifts: [...shifts.values()], entries: entries || [] });
+        }
+      );
+    }
+  );
+}
+
+function requireActiveStaffShift(req, res, next) {
+  getStaffShiftSnapshot(req.walletAddress, (err, shift) => {
+    if (err) return res.status(500).json({ error: 'Unable to load the active staff shift.' });
+    if (!shift) {
+      return res.status(409).json({
+        error: 'Start a shift and accept the current staff agreement before opening this workspace.',
+        staff_shift_required: true
+      });
+    }
+    recordStaffShiftHeartbeat(shift, Date.now(), true, heartbeatErr => {
+      if (heartbeatErr) {
+        if (heartbeatErr.message === 'STAFF_SHIFT_HEARTBEAT_CONFLICT') {
+          return res.status(409).json({ error: 'A newer activity update was already recorded. Retry this workspace action.' });
+        }
+        return res.status(500).json({ error: 'Unable to update staff shift activity.' });
+      }
+      getStaffShiftSnapshot(req.walletAddress, (updatedErr, updatedShift) => {
+        if (updatedErr) return res.status(500).json({ error: 'Unable to verify completed hourly activity.' });
+        if (updatedShift.pending_hour_notes.length) {
+          return res.status(409).json({
+            error: 'Add a note for each completed hour below the activity target before continuing.',
+            staff_shift_justification_required: true,
+            pending_hour_notes: updatedShift.pending_hour_notes
+          });
+        }
+        req.staffShift = updatedShift;
+        next();
+      });
+    });
+  });
+}
+
+function requireStaffShiftReviewer(req, res, next) {
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'a.wallet_address = ?'
+    : 'LOWER(a.wallet_address) = LOWER(?)';
+  const adminPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(`SELECT 1 FROM admins WHERE ${adminPredicate}`, [req.walletAddress], (adminErr, admin) => {
+    if (adminErr) return res.status(500).json({ error: 'Unable to verify administrator access.' });
+    if (admin) return next();
+    db.get(
+      `SELECT 1 FROM custom_staff_assignments a
+       JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+       JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'staff_activity'
+       WHERE ${walletPredicate} AND a.active = 1 LIMIT 1`,
+      [req.walletAddress],
+      (roleErr, reviewer) => {
+        if (roleErr) return res.status(500).json({ error: 'Unable to verify staff activity review access.' });
+        if (!reviewer) return res.status(403).json({ error: 'Administrator or staff activity reviewer access required.' });
+        next();
+      }
+    );
+  });
+}
+
+function recordStaffActivityEvent(wallet, staffRole, shiftId, action, responseStatus, callback) {
+  db.run(
+    `INSERT INTO staff_activity_events
+       (shift_id, wallet_address, staff_role, action, response_status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [shiftId || null, wallet, staffRole, action, responseStatus ?? null, Date.now()],
+    function(err) {
+      callback(err, this?.lastID);
+    }
+  );
+}
+
+function recordStaffActivityRequest(req, res, next) {
+  const actionRoute = req.path;
+  const shouldRecord =
+    (actionRoute.startsWith('/api/staff/') && !actionRoute.startsWith('/api/staff/shift/')) ||
+    (actionRoute.startsWith('/api/bd/') && actionRoute !== '/api/bd/activity') ||
+    actionRoute === '/api/admin/staff-shifts';
+  if (!shouldRecord) return next();
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT id FROM staff_shifts
+     WHERE ${walletPredicate} AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
+    [req.walletAddress],
+    (shiftErr, shift) => {
+      if (shiftErr) return res.status(500).json({ error: 'Unable to record the staff activity event.' });
+      recordStaffActivityEvent(
+        req.walletAddress,
+        req.staffRoleLabel,
+        shift?.id || null,
+        `${req.method} ${actionRoute}`,
+        null,
+        (insertErr, eventId) => {
+          if (insertErr) return res.status(500).json({ error: 'Unable to record the staff activity event.' });
+          res.once('finish', () => {
+            db.run(
+              'UPDATE staff_activity_events SET response_status = ? WHERE id = ?',
+              [res.statusCode, eventId],
+              updateErr => {
+                if (updateErr) console.error('Unable to record staff activity response status:', updateErr.message);
+              }
+            );
+          });
+          next();
+        }
+      );
+    }
+  );
+}
+
+function recordStaffShiftHeartbeat(shift, now, isActive, callback) {
+  const lastHeartbeat = Number(shift.last_heartbeat_at);
+  const end = Math.max(lastHeartbeat, now);
+  const elapsedMs = end - lastHeartbeat;
+  const activeSignal = isActive && elapsedMs <= 60_000;
+  const buckets = new Map();
+  let cursor = Math.max(lastHeartbeat, Number(shift.started_at));
+  while (cursor < end) {
+    const hourIndex = Math.floor((cursor - Number(shift.started_at)) / STAFF_SHIFT_HOUR_MS);
+    const nextBoundary = Number(shift.started_at) + (hourIndex + 1) * STAFF_SHIFT_HOUR_MS;
+    const segmentEnd = Math.min(end, nextBoundary);
+    const seconds = Math.floor((segmentEnd - cursor) / 1000);
+    if (seconds > 0) {
+      const bucket = buckets.get(hourIndex) || { active: 0, inactive: 0 };
+      bucket[activeSignal ? 'active' : 'inactive'] += seconds;
+      buckets.set(hourIndex, bucket);
+    }
+    cursor = segmentEnd;
+  }
+  const totalSeconds = Math.floor(elapsedMs / 1000);
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return callback(beginErr);
+      const rollback = err => db.run('ROLLBACK', () => callback(err));
+      db.run(
+        `UPDATE staff_shifts SET active_seconds = active_seconds + ?,
+           inactive_seconds = inactive_seconds + ?, last_heartbeat_at = ?
+         WHERE id = ? AND last_heartbeat_at = ? AND ended_at IS NULL`,
+        [
+          activeSignal ? totalSeconds : 0,
+          activeSignal ? 0 : totalSeconds,
+          now,
+          shift.id,
+          lastHeartbeat
+        ],
+        function(updateErr) {
+          if (updateErr) return rollback(updateErr);
+          if (this.changes !== 1) return rollback(new Error('STAFF_SHIFT_HEARTBEAT_CONFLICT'));
+          const entries = [...buckets.entries()];
+          let index = 0;
+          const writeNext = () => {
+            if (index >= entries.length) {
+              return db.run('COMMIT', commitErr => commitErr ? rollback(commitErr) : callback(null));
+            }
+            const [hourIndex, bucket] = entries[index++];
+            db.run(
+              `INSERT INTO staff_shift_hourly_activity (shift_id, hour_index, active_seconds, inactive_seconds)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(shift_id, hour_index) DO UPDATE SET
+                 active_seconds = active_seconds + excluded.active_seconds,
+                 inactive_seconds = inactive_seconds + excluded.inactive_seconds`,
+              [shift.id, hourIndex, bucket.active, bucket.inactive],
+              writeErr => writeErr ? rollback(writeErr) : writeNext()
+            );
+          };
+          writeNext();
+        }
+      );
+    });
+  });
 }
 
 function requireWalletNotSoftLocked(req, res, next) {
@@ -1951,7 +2615,7 @@ app.post('/api/auth/trade-challenge', sensitiveLimiter, challengeLimiter, (req, 
   );
 });
 
-app.post('/api/auth/wallet-session', sensitiveLimiter, requireTradeSignature, walletSessionLimiter, (req, res) => {
+app.post('/api/auth/wallet-session', sensitiveLimiter, requireTradeSignature, enforceStaffWorkIpAtLogin, walletSessionLimiter, (req, res) => {
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = Date.now() + WALLET_SESSION_DURATION_MS;
   const wallet = req.walletAddress;
@@ -3732,6 +4396,425 @@ app.post('/api/battlepass/titles/claim', sensitiveLimiter, requireWalletSession,
   });
 });
 
+app.get('/api/staff/shift/current', requireWalletSession, requireAnyStaff, (req, res) => {
+  db.get('SELECT minimum_active_percent FROM staff_shift_settings WHERE id = 1', [], (settingsErr, settings) => {
+    if (settingsErr) return res.status(500).json({ error: 'Unable to load staff shift settings.' });
+    getStaffShiftSnapshot(req.walletAddress, (shiftErr, shift) => {
+      if (shiftErr) return res.status(500).json({ error: 'Unable to load the current staff shift.' });
+      getStaffShiftPeriodSummaries(req.walletAddress, (periodErr, periods) => {
+        if (periodErr) return res.status(500).json({ error: 'Unable to load recent staff activity.' });
+        getBusinessDevelopmentSalesSummary(req.walletAddress, (salesErr, sales) => {
+          if (salesErr) return res.status(500).json({ error: 'Unable to load confirmed sales performance.' });
+          res.json({
+            agreement_version: STAFF_CULTURE_AGREEMENT_VERSION,
+            minimum_active_percent: Number(settings?.minimum_active_percent ?? 65),
+            shift,
+            periods,
+            sales
+          });
+        });
+      });
+    });
+  });
+});
+
+app.post('/api/staff/shift/start', requireWalletSession, requireAnyStaff, (req, res) => {
+  if (req.body?.accepted !== true || req.body?.agreement_version !== STAFF_CULTURE_AGREEMENT_VERSION) {
+    return res.status(400).json({ error: 'Review and accept the current staff agreement to start your shift.' });
+  }
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT role AS staff_role FROM support_staff WHERE ${walletPredicate} AND active = 1
+     UNION ALL
+     SELECT 'BUSINESS_DEVELOPMENT' AS staff_role FROM business_development_staff
+       WHERE ${walletPredicate} AND active = 1
+     UNION ALL
+     SELECT 'CUSTOM:' || r.name AS staff_role FROM custom_staff_assignments a
+       JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+       WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1
+     LIMIT 1`,
+    [req.walletAddress, req.walletAddress, req.walletAddress],
+    (roleErr, role) => {
+      if (roleErr) return res.status(500).json({ error: 'Unable to load the staff role for this shift.' });
+      if (!role) return res.status(403).json({ error: 'Staff access required.' });
+      db.get('SELECT minimum_active_percent FROM staff_shift_settings WHERE id = 1', [], (settingsErr, settings) => {
+        if (settingsErr) return res.status(500).json({ error: 'Unable to load staff shift settings.' });
+        const now = Date.now();
+        db.run(
+          `INSERT INTO staff_shifts
+             (wallet_address, staff_role, session_token_hash, agreement_version,
+              agreement_accepted_at, started_at, last_heartbeat_at, target_active_percent)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            req.walletAddress,
+            role.staff_role,
+            req.walletSessionTokenHash,
+            STAFF_CULTURE_AGREEMENT_VERSION,
+            now,
+            now,
+            now,
+            Number(settings?.minimum_active_percent ?? 65)
+          ],
+          function(insertErr) {
+            if (insertErr) {
+              if (insertErr.code === 'SQLITE_CONSTRAINT') {
+                return res.status(409).json({ error: 'A staff shift is already active for this wallet.' });
+              }
+              return res.status(500).json({ error: 'Unable to start the staff shift.' });
+            }
+            const shiftId = this.lastID;
+            recordStaffActivityEvent(
+              req.walletAddress, role.staff_role, shiftId, 'SHIFT_STARTED_AND_AGREEMENT_ACCEPTED', 201,
+              eventErr => {
+                if (eventErr) return res.status(500).json({ error: 'Shift started, but its audit event could not be recorded.' });
+                getStaffShiftSnapshot(req.walletAddress, (shiftErr, shift) => {
+                  if (shiftErr) return res.status(500).json({ error: 'Shift started, but its status could not be loaded.' });
+                  res.status(201).json({ success: true, shift });
+                });
+              }
+            );
+          }
+        );
+      });
+    }
+  );
+});
+
+app.post('/api/staff/shift/heartbeat', requireWalletSession, requireAnyStaff, (req, res) => {
+  if (typeof req.body?.active !== 'boolean') {
+    return res.status(400).json({ error: 'Provide the current in-app activity state.' });
+  }
+  getStaffShiftSnapshot(req.walletAddress, (shiftErr, shift) => {
+    if (shiftErr) return res.status(500).json({ error: 'Unable to load the active staff shift.' });
+    if (!shift) return res.status(409).json({ error: 'No active staff shift.', staff_shift_required: true });
+    recordStaffShiftHeartbeat(shift, Date.now(), req.body.active, heartbeatErr => {
+      if (heartbeatErr) {
+        if (heartbeatErr.message === 'STAFF_SHIFT_HEARTBEAT_CONFLICT') {
+          return res.status(409).json({ error: 'A newer activity update was already recorded. Refresh the shift status.' });
+        }
+        return res.status(500).json({ error: 'Unable to record staff activity.' });
+      }
+      getStaffShiftSnapshot(req.walletAddress, (updatedErr, updatedShift) => {
+        if (updatedErr) return res.status(500).json({ error: 'Activity was recorded, but the shift status could not be loaded.' });
+        res.json({ shift: updatedShift });
+      });
+    });
+  });
+});
+
+app.post('/api/staff/shift/presence', requireWalletSession, requireAnyStaff, (req, res) => {
+  const presence = req.body?.presence_status;
+  if (!['WORKING', 'ON_BREAK'].includes(presence)) {
+    return res.status(400).json({ error: 'Choose Working or On break.' });
+  }
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT * FROM staff_shifts WHERE ${walletPredicate} AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
+    [req.walletAddress],
+    (shiftErr, shift) => {
+      if (shiftErr) return res.status(500).json({ error: 'Unable to load the active staff shift.' });
+      if (!shift) return res.status(409).json({ error: 'No active staff shift.', staff_shift_required: true });
+      const now = Date.now();
+      db.run(
+        'UPDATE staff_shifts SET presence_status = ?, presence_updated_at = ? WHERE id = ? AND ended_at IS NULL',
+        [presence, now, shift.id],
+        function(updateErr) {
+          if (updateErr) return res.status(500).json({ error: 'Unable to update staff work status.' });
+          if (this.changes !== 1) return res.status(409).json({ error: 'The staff shift has ended.' });
+          recordStaffActivityEvent(
+            req.walletAddress, shift.staff_role, shift.id, `PRESENCE_STATUS:${presence}`, 200,
+            eventErr => {
+              if (eventErr) return res.status(500).json({ error: 'Work status updated, but its audit event could not be recorded.' });
+              getStaffShiftSnapshot(req.walletAddress, (updatedErr, updatedShift) => {
+                if (updatedErr) return res.status(500).json({ error: 'Work status updated, but shift status could not be loaded.' });
+                res.json({ success: true, shift: updatedShift });
+              });
+            }
+          );
+        }
+      );
+    }
+  );
+});
+
+app.post('/api/staff/shift/justify', requireWalletSession, requireAnyStaff, (req, res) => {
+  const hourIndex = Number(req.body?.hour_index);
+  const justification = typeof req.body?.justification === 'string' ? req.body.justification.trim() : '';
+  if (!Number.isInteger(hourIndex) || hourIndex < 0 || justification.length < 10 || justification.length > 1000) {
+    return res.status(400).json({ error: 'Choose a completed hour and provide a 10–1000 character explanation.' });
+  }
+  const walletPredicate = req.walletType === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT * FROM staff_shifts WHERE ${walletPredicate} AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1`,
+    [req.walletAddress],
+    (shiftErr, shift) => {
+      if (shiftErr) return res.status(500).json({ error: 'Unable to load the active staff shift.' });
+      if (!shift) return res.status(409).json({ error: 'No active staff shift.', staff_shift_required: true });
+      const now = Date.now();
+      getStaffShiftHours(shift, now, (hoursErr, result) => {
+        if (hoursErr) return res.status(500).json({ error: 'Unable to load hourly activity.' });
+        const hour = result.hours.find(item => Number(item.hour_index) === hourIndex);
+        const completedHours = Math.floor((now - Number(shift.started_at)) / STAFF_SHIFT_HOUR_MS);
+        if (!hour || hourIndex >= completedHours || !hour.below_target) {
+          return res.status(400).json({ error: 'An explanation is only required for a completed hour below target.' });
+        }
+        db.run(
+          `UPDATE staff_shift_hourly_activity
+           SET justification = ?, justification_submitted_at = ?
+           WHERE shift_id = ? AND hour_index = ?
+             AND (justification IS NULL OR TRIM(justification) = '')`,
+          [justification, now, shift.id, hourIndex],
+          function(updateErr) {
+            if (updateErr) return res.status(500).json({ error: 'Unable to save the hourly explanation.' });
+            if (this.changes !== 1) return res.status(409).json({ error: 'An explanation was already submitted for this hour.' });
+            recordStaffActivityEvent(
+              req.walletAddress, shift.staff_role, shift.id, `HOURLY_JUSTIFICATION_SUBMITTED:${hourIndex}`, 200,
+              eventErr => {
+                if (eventErr) return res.status(500).json({ error: 'Explanation saved, but its audit event could not be recorded.' });
+                getStaffShiftSnapshot(req.walletAddress, (updatedErr, updatedShift) => {
+                  if (updatedErr) return res.status(500).json({ error: 'Explanation saved, but shift status could not be loaded.' });
+                  res.json({ success: true, shift: updatedShift });
+                });
+              }
+            );
+          }
+        );
+      });
+    }
+  );
+});
+
+app.post('/api/staff/shift/end', requireWalletSession, requireAnyStaff, (req, res) => {
+  getStaffShiftSnapshot(req.walletAddress, (shiftErr, shift) => {
+    if (shiftErr) return res.status(500).json({ error: 'Unable to load the active staff shift.' });
+    if (!shift) return res.status(409).json({ error: 'No active staff shift.', staff_shift_required: true });
+    recordStaffShiftHeartbeat(shift, Date.now(), req.body?.active === true, heartbeatErr => {
+      if (heartbeatErr) return res.status(500).json({ error: 'Unable to finalize shift activity.' });
+      getStaffShiftSnapshot(req.walletAddress, (updatedErr, updatedShift) => {
+        if (updatedErr) return res.status(500).json({ error: 'Unable to verify shift activity.' });
+        if (updatedShift.pending_hour_notes.length) {
+          return res.status(409).json({
+            error: 'Add a note for each completed hour below the activity target before ending your shift.',
+            staff_shift_justification_required: true,
+            pending_hour_notes: updatedShift.pending_hour_notes,
+            shift: updatedShift
+          });
+        }
+        const endedAt = Date.now();
+        db.run(
+          'UPDATE staff_shifts SET ended_at = ? WHERE id = ? AND ended_at IS NULL',
+          [endedAt, updatedShift.id],
+          function(endErr) {
+            if (endErr) return res.status(500).json({ error: 'Unable to end the staff shift.' });
+            if (this.changes !== 1) return res.status(409).json({ error: 'The staff shift has already ended.' });
+            recordStaffActivityEvent(
+              req.walletAddress, updatedShift.staff_role, updatedShift.id, 'SHIFT_ENDED', 200,
+              eventErr => {
+                if (eventErr) return res.status(500).json({ error: 'Shift ended, but its audit event could not be recorded.' });
+                res.json({ success: true, ended_at: endedAt, shift: updatedShift });
+              }
+            );
+          }
+        );
+      });
+    });
+  });
+});
+
+function validateStaffCalendarQuery(req, res) {
+  const month = typeof req.query.month === 'string' ? req.query.month : '';
+  const startAt = Number(req.query.start_at);
+  const endAt = Number(req.query.end_at);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
+      !Number.isSafeInteger(startAt) || !Number.isSafeInteger(endAt) ||
+      endAt <= startAt || endAt - startAt < 27 * 24 * STAFF_SHIFT_HOUR_MS ||
+      endAt - startAt > 32 * 24 * STAFF_SHIFT_HOUR_MS) {
+    res.status(400).json({ error: 'Choose a calendar month and valid month boundaries.' });
+    return null;
+  }
+  return { month, startAt, endAt };
+}
+
+app.get('/api/staff/shift/calendar', requireWalletSession, requireAnyStaff, (req, res) => {
+  const period = validateStaffCalendarQuery(req, res);
+  if (!period) return;
+  getStaffCalendarData(req.walletAddress, period.month, period.startAt, period.endAt, (err, data) => {
+    if (err) return res.status(500).json({ error: 'Unable to load your daily work calendar.' });
+    res.json(data);
+  });
+});
+
+app.post('/api/staff/shift/daily-entry', requireWalletSession, requireAnyStaff, (req, res) => {
+  const day = typeof req.body?.day === 'string' ? req.body.day : '';
+  const entryType = req.body?.entry_type;
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+  const parsedDay = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+  const validDay = parsedDay && !Number.isNaN(parsedDay.getTime()) && parsedDay.toISOString().slice(0, 10) === day;
+  if (!validDay || !['NOTE', 'ACTION', 'TASK'].includes(entryType) || body.length < 3 || body.length > 1200) {
+    return res.status(400).json({ error: 'Choose a valid day, note or action, and provide 3–1200 characters.' });
+  }
+  const today = new Date();
+  const todayKey = today.toISOString().slice(0, 10);
+  const oldest = new Date(Date.UTC(today.getUTCFullYear() - 2, today.getUTCMonth(), today.getUTCDate()))
+    .toISOString().slice(0, 10);
+  const futureLimit = new Date(Date.UTC(today.getUTCFullYear() + 2, today.getUTCMonth(), today.getUTCDate()))
+    .toISOString().slice(0, 10);
+  if (day < oldest || (day > todayKey && (entryType !== 'TASK' || day > futureLimit))) {
+    return res.status(400).json({ error: 'Past notes and actions are limited to two years; future entries must be tasks within two years.' });
+  }
+  const now = Date.now();
+  db.run(
+    `INSERT INTO staff_daily_entries (wallet_address, day, entry_type, body, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [req.walletAddress, day, entryType, body, now],
+    function(insertErr) {
+      if (insertErr) return res.status(500).json({ error: 'Unable to save the daily work entry.' });
+      recordStaffActivityEvent(
+        req.walletAddress,
+        req.staffRoleLabel || 'STAFF',
+        null,
+        `DAILY_ENTRY_${entryType}_ADDED:${day}`,
+        201,
+        eventErr => {
+          if (eventErr) return res.status(500).json({ error: 'Entry saved, but its audit event could not be recorded.' });
+          res.status(201).json({
+            success: true,
+            entry: { id: this.lastID, day, entry_type: entryType, body, created_at: now }
+          });
+        }
+      );
+    }
+  );
+});
+
+app.get('/api/admin/staff-shifts/calendar', requireWalletSession, requireStaffShiftReviewer, (req, res) => {
+  const period = validateStaffCalendarQuery(req, res);
+  if (!period) return;
+  const wallet = typeof req.query.wallet === 'string' ? normalizeWalletAddress(req.query.wallet.trim()) : '';
+  if (!wallet) return res.status(400).json({ error: 'Choose a valid employee wallet.' });
+  getStaffCalendarData(wallet, period.month, period.startAt, period.endAt, (err, data) => {
+    if (err) return res.status(500).json({ error: 'Unable to load the employee daily work calendar.' });
+    res.json(data);
+  });
+});
+
+app.get('/api/admin/staff-shifts', requireWalletSession, requireStaffShiftReviewer, (req, res) => {
+  const days = Number(req.query.days) || 14;
+  if (!Number.isInteger(days) || days < 1 || days > 90) {
+    return res.status(400).json({ error: 'Choose a report period from 1 to 90 days.' });
+  }
+  const since = Date.now() - days * 24 * STAFF_SHIFT_HOUR_MS;
+  const requestedWallet = typeof req.query.wallet === 'string' ? req.query.wallet.trim() : '';
+  let walletPredicate = '';
+  const params = [since];
+  if (requestedWallet) {
+    const normalized = normalizeWalletAddress(requestedWallet);
+    if (!normalized) return res.status(400).json({ error: 'Choose a valid employee wallet.' });
+    walletPredicate = getWalletType(normalized) === 'SOLANA'
+      ? 'AND s.wallet_address = ?'
+      : 'AND LOWER(s.wallet_address) = LOWER(?)';
+    params.push(normalized);
+  }
+  db.get('SELECT minimum_active_percent FROM staff_shift_settings WHERE id = 1', [], (settingsErr, settings) => {
+    if (settingsErr) return res.status(500).json({ error: 'Unable to load staff activity settings.' });
+    db.all(
+      `SELECT s.*, h.hour_index, h.active_seconds AS hour_active_seconds,
+              h.inactive_seconds AS hour_inactive_seconds, h.justification,
+              h.justification_submitted_at
+       FROM staff_shifts s
+       LEFT JOIN staff_shift_hourly_activity h ON h.shift_id = s.id
+       WHERE s.started_at >= ? ${walletPredicate}
+       ORDER BY s.started_at DESC, h.hour_index`,
+      params,
+      (shiftsErr, rows) => {
+        if (shiftsErr) return res.status(500).json({ error: 'Unable to load staff shift reports.' });
+        const shifts = new Map();
+        for (const row of rows || []) {
+          if (!shifts.has(row.id)) {
+            const activeSeconds = Number(row.active_seconds) || 0;
+            const inactiveSeconds = Number(row.inactive_seconds) || 0;
+            const totalSeconds = activeSeconds + inactiveSeconds;
+            shifts.set(row.id, {
+              id: row.id,
+              wallet_address: row.wallet_address,
+              staff_role: row.staff_role,
+              presence_status: row.presence_status,
+              presence_updated_at: row.presence_updated_at,
+              agreement_version: row.agreement_version,
+              agreement_accepted_at: row.agreement_accepted_at,
+              started_at: row.started_at,
+              ended_at: row.ended_at,
+              active_seconds: activeSeconds,
+              inactive_seconds: inactiveSeconds,
+              total_seconds: totalSeconds,
+              active_percent: totalSeconds ? Math.round((activeSeconds / totalSeconds) * 1000) / 10 : null,
+              target_active_percent: Number(row.target_active_percent),
+              hours: []
+            });
+          }
+          if (row.hour_index !== null) {
+            const hourActive = Number(row.hour_active_seconds) || 0;
+            const hourInactive = Number(row.hour_inactive_seconds) || 0;
+            const hourTotal = hourActive + hourInactive;
+            shifts.get(row.id).hours.push({
+              hour_index: Number(row.hour_index),
+              active_seconds: hourActive,
+              inactive_seconds: hourInactive,
+              active_percent: hourTotal ? Math.round((hourActive / hourTotal) * 1000) / 10 : null,
+              below_target: hourTotal > 0 && hourActive / hourTotal * 100 < Number(row.target_active_percent),
+              justification: row.justification,
+              justification_submitted_at: row.justification_submitted_at
+            });
+          }
+        }
+        const eventParams = requestedWallet ? [since, normalizeWalletAddress(requestedWallet)] : [since];
+        const eventWalletFilter = requestedWallet
+          ? getWalletType(normalizeWalletAddress(requestedWallet)) === 'SOLANA'
+            ? 'AND wallet_address = ?'
+            : 'AND LOWER(wallet_address) = LOWER(?)'
+          : '';
+        db.all(
+          `SELECT id, wallet_address, staff_role, action, response_status, created_at
+           FROM staff_activity_events WHERE created_at >= ? ${eventWalletFilter}
+           ORDER BY created_at DESC LIMIT 500`,
+          eventParams,
+          (eventsErr, events) => {
+            if (eventsErr) return res.status(500).json({ error: 'Unable to load the staff activity stream.' });
+            res.json({
+              minimum_active_percent: Number(settings?.minimum_active_percent ?? 65),
+              shifts: [...shifts.values()],
+              events: events || []
+            });
+          }
+        );
+      }
+    );
+  });
+});
+
+app.post('/api/admin/staff-shifts/settings', requireWalletSession, requireAdminSession, (req, res) => {
+  const minimumActivePercent = Number(req.body?.minimum_active_percent);
+  if (!Number.isInteger(minimumActivePercent) || minimumActivePercent < 0 || minimumActivePercent > 100) {
+    return res.status(400).json({ error: 'Activity target must be a whole-number percentage from 0 to 100.' });
+  }
+  db.run(
+    `UPDATE staff_shift_settings SET minimum_active_percent = ?, updated_by = ?, updated_at = ?
+     WHERE id = 1`,
+    [minimumActivePercent, req.walletAddress, Date.now()],
+    function(updateErr) {
+      if (updateErr) return res.status(500).json({ error: 'Unable to update the staff activity target.' });
+      if (this.changes !== 1) return res.status(500).json({ error: 'Staff activity settings are unavailable.' });
+      res.json({ success: true, minimum_active_percent: minimumActivePercent });
+    }
+  );
+});
+
 app.get('/api/auth/role', requireWalletSession, (req, res) => {
   const wallet = req.walletAddress;
   const adminWalletPredicate = req.walletType === 'SOLANA'
@@ -3747,13 +4830,722 @@ app.get('/api/auth/role', requireWalletSession, (req, res) => {
       [wallet],
       (staffErr, staff) => {
         if (staffErr) return res.status(500).json({ error: 'Unable to load wallet roles.' });
-        res.json({
-          isAdmin: !!admin,
-          isSupportStaff: !admin && staff?.role === 'SUPPORT'
-        });
+        const businessDevelopmentWalletPredicate = req.walletType === 'SOLANA'
+          ? 'wallet_address = ?'
+          : 'LOWER(wallet_address) = LOWER(?)';
+        db.get(
+          `SELECT 1 FROM business_development_staff
+           WHERE ${businessDevelopmentWalletPredicate} AND active = 1`,
+          [wallet],
+          (businessDevelopmentErr, businessDevelopment) => {
+            if (businessDevelopmentErr) return res.status(500).json({ error: 'Unable to load wallet roles.' });
+            getCustomStaffRole(wallet, (customRoleErr, customStaffRole) => {
+              if (customRoleErr) return res.status(500).json({ error: 'Unable to load custom staff role.' });
+              const isAdmin = !!admin;
+              res.json({
+                isAdmin,
+                isSupportStaff: !isAdmin && (
+                  staff?.role === 'SUPPORT' ||
+                  customStaffRole?.views.some(view => ['support_tickets', 'support_reviews'].includes(view))
+                ),
+                isBusinessDevelopment: !isAdmin && (
+                  !!businessDevelopment ||
+                  customStaffRole?.views.includes('business_development')
+                ),
+                isCustomStaff: !isAdmin && !!customStaffRole,
+                customStaffRole: !isAdmin ? customStaffRole : null
+              });
+            });
+          }
+        );
       }
     );
   });
+});
+
+function getBusinessDevelopmentPresence(presence) {
+  const defaults = presence || {
+    status: 'AVAILABLE',
+    office_start: '09:00',
+    office_end: '17:00',
+    timezone: 'UTC'
+  };
+  try {
+    const now = new Date();
+    const timeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: defaults.timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(now);
+    const weekday = new Intl.DateTimeFormat('en-US', {
+      timeZone: defaults.timezone,
+      weekday: 'short'
+    }).format(now);
+    const localTime = `${timeParts.find(part => part.type === 'hour')?.value}:${timeParts.find(part => part.type === 'minute')?.value}`;
+    const withinOfficeHours = !['Sat', 'Sun'].includes(weekday) &&
+      localTime >= defaults.office_start && localTime < defaults.office_end;
+    return {
+      status: defaults.status,
+      office_start: defaults.office_start,
+      office_end: defaults.office_end,
+      timezone: defaults.timezone,
+      office_hours_status: withinOfficeHours ? 'IN_OFFICE_HOURS' : 'OUTSIDE_OFFICE_HOURS'
+    };
+  } catch {
+    return {
+      status: defaults.status,
+      office_start: defaults.office_start,
+      office_end: defaults.office_end,
+      timezone: defaults.timezone,
+      office_hours_status: 'INVALID_TIMEZONE'
+    };
+  }
+}
+
+function getWalletAddressPredicate(column, wallet) {
+  return getWalletType(wallet) === 'SOLANA' ? `${column} = ?` : `LOWER(${column}) = LOWER(?)`;
+}
+
+function getBusinessDevelopmentAssignment(officerWallet, creatorWallet, callback) {
+  db.get(
+    `SELECT creator_wallet FROM business_development_creator_assignments
+     WHERE ${getWalletAddressPredicate('officer_wallet', officerWallet)}
+       AND ${getWalletAddressPredicate('creator_wallet', creatorWallet)}`,
+    [officerWallet, creatorWallet],
+    callback
+  );
+}
+
+function ensureBusinessDevelopmentConversation(creatorWallet, officerWallet, callback) {
+  const creatorPredicate = getWalletAddressPredicate('creator_wallet', creatorWallet);
+  const officerPredicate = getWalletAddressPredicate('officer_wallet', officerWallet);
+  db.get(
+    `SELECT id FROM business_development_conversations
+     WHERE ${creatorPredicate} AND ${officerPredicate}`,
+    [creatorWallet, officerWallet],
+    (findErr, conversation) => {
+      if (findErr) return callback(findErr);
+      if (conversation) return callback(null, conversation.id);
+      const conversationId = `bd_${crypto.randomBytes(10).toString('hex')}`;
+      db.run(
+        `INSERT OR IGNORE INTO business_development_conversations
+         (id, creator_wallet, officer_wallet) VALUES (?, ?, ?)`,
+        [conversationId, creatorWallet, officerWallet],
+        insertErr => {
+          if (insertErr) return callback(insertErr);
+          db.get(
+            `SELECT id FROM business_development_conversations
+             WHERE ${creatorPredicate} AND ${officerPredicate}`,
+            [creatorWallet, officerWallet],
+            (reloadErr, row) => callback(reloadErr, row?.id)
+          );
+        }
+      );
+    }
+  );
+}
+
+app.get('/api/bd/workspace', requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  db.run(
+    `INSERT OR IGNORE INTO business_development_activity
+     (wallet_address, session_token_hash, event_type) VALUES (?, ?, 'SIGN_IN')`,
+    [req.walletAddress, req.walletSessionTokenHash],
+    signInErr => {
+      if (signInErr) return res.status(500).json({ error: 'Unable to record Business Development sign-in.' });
+      db.run(
+        `INSERT OR IGNORE INTO business_development_presence (wallet_address) VALUES (?)`,
+        [req.walletAddress],
+        presenceInitErr => {
+          if (presenceInitErr) return res.status(500).json({ error: 'Unable to initialize your work status.' });
+          db.get(
+            `SELECT status, office_start, office_end, timezone, updated_at
+             FROM business_development_presence WHERE ${getWalletAddressPredicate('wallet_address', req.walletAddress)}`,
+            [req.walletAddress],
+            (presenceErr, presence) => {
+              if (presenceErr) return res.status(500).json({ error: 'Unable to load your work status.' });
+              db.all(
+                `SELECT event_type, created_at FROM business_development_activity
+                 WHERE ${getWalletAddressPredicate('wallet_address', req.walletAddress)}
+                 ORDER BY created_at DESC LIMIT 30`,
+                [req.walletAddress],
+                (activityErr, activity) => {
+                  if (activityErr) return res.status(500).json({ error: 'Unable to load your activity history.' });
+                  const inviteCode = `BD-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+                  db.run(
+                    `INSERT OR IGNORE INTO business_development_invite_codes (officer_wallet, code)
+                     VALUES (?, ?)`,
+                    [req.walletAddress, inviteCode],
+                    inviteErr => {
+                      if (inviteErr) return res.status(500).json({ error: 'Unable to prepare your creator invitation link.' });
+                      db.get(
+                        `SELECT code FROM business_development_invite_codes
+                         WHERE ${getWalletAddressPredicate('officer_wallet', req.walletAddress)}`,
+                        [req.walletAddress],
+                        (codeErr, row) => {
+                          if (codeErr) return res.status(500).json({ error: 'Unable to load your creator invitation link.' });
+                          if (!row?.code) return res.status(500).json({ error: 'Unable to create your creator invitation link.' });
+                          res.json({
+                            presence: getBusinessDevelopmentPresence(presence),
+                            presence_updated_at: presence?.updated_at || null,
+                            activity: activity || [],
+                            invite_code: row.code
+                          });
+                        }
+                      );
+                    }
+                  );
+                }
+              );
+            }
+          );
+        }
+      );
+    }
+  );
+});
+
+app.get('/api/bd/creators', requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  db.all(
+    `WITH RECURSIVE network(root_wallet, wallet_address, depth, path) AS (
+       SELECT a.creator_wallet, a.creator_wallet, 0, ',' || LOWER(a.creator_wallet) || ','
+       FROM business_development_creator_assignments a
+       WHERE LOWER(a.officer_wallet) = LOWER(?)
+       UNION ALL
+       SELECT network.root_wallet, child.wallet_address, network.depth + 1,
+              network.path || LOWER(child.wallet_address) || ','
+       FROM network
+       JOIN users child ON LOWER(child.referred_by) = LOWER(network.wallet_address)
+       WHERE network.depth < 32
+         AND instr(network.path, ',' || LOWER(child.wallet_address) || ',') = 0
+         AND NOT EXISTS (
+           SELECT 1 FROM business_development_creator_assignments other
+           WHERE LOWER(other.creator_wallet) = LOWER(child.wallet_address)
+             AND LOWER(other.officer_wallet) != LOWER(?)
+         )
+     )
+     SELECT a.creator_wallet, u.username, u.discount_code,
+            COALESCE(u.level_one_pct_override, rs.level_one_pct, 2) AS referral_pct,
+            ca.status AS creator_status, ca.community_size, ca.community_description,
+            ca.x_url, ca.youtube_url, ca.tiktok_url, ca.instagram_url, ca.twitch_url,
+            ca.discord_url, ca.website_url,
+            COUNT(DISTINCT CASE WHEN network.depth > 0 THEN LOWER(network.wallet_address) END) AS network_users,
+            COUNT(DISTINCT p.tx_hash) AS confirmed_sales_count,
+            COALESCE(SUM(p.amount_usdt), 0) AS network_value_usdt
+     FROM business_development_creator_assignments a
+     LEFT JOIN users u ON LOWER(u.wallet_address) = LOWER(a.creator_wallet)
+     LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(a.creator_wallet)
+     LEFT JOIN referral_settings rs ON rs.id = 1
+     LEFT JOIN network ON LOWER(network.root_wallet) = LOWER(a.creator_wallet)
+     LEFT JOIN purchases p ON LOWER(p.wallet_address) = LOWER(network.wallet_address)
+       AND network.depth > 0 AND p.chain_id > 0 AND p.amount_usdt > 0
+       AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+       AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+     WHERE LOWER(a.officer_wallet) = LOWER(?)
+     GROUP BY a.creator_wallet, u.username, u.discount_code, u.level_one_pct_override,
+              u.referral_pct, rs.level_one_pct, ca.status, ca.community_size,
+              ca.community_description, ca.x_url, ca.youtube_url, ca.tiktok_url,
+              ca.instagram_url, ca.twitch_url, ca.discord_url, ca.website_url
+     ORDER BY ca.status = 'APPROVED' DESC, u.username COLLATE NOCASE, a.created_at DESC`,
+    [req.walletAddress, req.walletAddress, req.walletAddress],
+    (err, creators) => {
+      if (err) return res.status(500).json({ error: 'Unable to load your assigned creators.' });
+      res.json({ creators: creators || [] });
+    }
+  );
+});
+
+app.get('/api/bd/creator', requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const creatorWallet = typeof req.query.wallet === 'string' ? normalizeWalletAddress(req.query.wallet) : '';
+  if (!creatorWallet) return res.status(400).json({ error: 'A valid creator wallet is required.' });
+  getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+    if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+    if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to this Business Development officer.' });
+    db.run(
+      `INSERT INTO business_development_activity (wallet_address, session_token_hash, event_type)
+       VALUES (?, ?, 'CREATOR_VIEWED')`,
+      [req.walletAddress, req.walletSessionTokenHash],
+      activityErr => {
+        if (activityErr) return res.status(500).json({ error: 'Unable to record creator workspace activity.' });
+        db.all(
+          `WITH RECURSIVE network(wallet_address, depth, path) AS (
+             SELECT ?, 0, ',' || LOWER(?) || ','
+             UNION ALL
+             SELECT child.wallet_address, network.depth + 1,
+                    network.path || LOWER(child.wallet_address) || ','
+             FROM network
+             JOIN users child ON LOWER(child.referred_by) = LOWER(network.wallet_address)
+             WHERE network.depth < 32
+               AND instr(network.path, ',' || LOWER(child.wallet_address) || ',') = 0
+               AND NOT EXISTS (
+                 SELECT 1 FROM business_development_creator_assignments other
+                 WHERE LOWER(other.creator_wallet) = LOWER(child.wallet_address)
+                   AND LOWER(other.officer_wallet) != LOWER(?)
+               )
+           ),
+           sales AS (
+             SELECT LOWER(wallet_address) AS wallet_key, COUNT(*) AS confirmed_sales_count,
+                    COALESCE(SUM(amount_usdt), 0) AS sales_value_usdt
+             FROM purchases
+             WHERE chain_id > 0 AND amount_usdt > 0
+               AND UPPER(COALESCE(payment_asset, 'USDT')) IN ('USDT', 'USDC')
+               AND SUBSTR(LOWER(tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+             GROUP BY LOWER(wallet_address)
+           ),
+           active_accounts AS (
+             SELECT LOWER(wallet_address) AS wallet_key, COUNT(*) AS active_accounts
+             FROM accounts WHERE status = 'ACTIVE' GROUP BY LOWER(wallet_address)
+           )
+           SELECT network.wallet_address, network.depth, u.username, u.discount_code,
+                  u.referred_by, u.created_at,
+                  COALESCE(sales.confirmed_sales_count, 0) AS confirmed_sales_count,
+                  COALESCE(sales.sales_value_usdt, 0) AS sales_value_usdt,
+                  COALESCE(active_accounts.active_accounts, 0) AS active_accounts
+           FROM network
+           JOIN users u ON LOWER(u.wallet_address) = LOWER(network.wallet_address)
+           LEFT JOIN sales ON sales.wallet_key = LOWER(network.wallet_address)
+           LEFT JOIN active_accounts ON active_accounts.wallet_key = LOWER(network.wallet_address)
+           ORDER BY network.depth, u.username COLLATE NOCASE, network.wallet_address`,
+          [creatorWallet, creatorWallet, req.walletAddress],
+          (networkErr, network) => {
+            if (networkErr) return res.status(500).json({ error: 'Unable to load the creator referral network.' });
+            db.all(
+              `SELECT id, author_role, author_wallet, body, created_at FROM business_development_notes
+               WHERE LOWER(creator_wallet) = LOWER(?) AND LOWER(officer_wallet) = LOWER(?)
+               ORDER BY created_at DESC, id DESC LIMIT 100`,
+              [creatorWallet, req.walletAddress],
+              (notesErr, notes) => {
+                if (notesErr) return res.status(500).json({ error: 'Unable to load private creator notes.' });
+                db.get(
+                  `SELECT u.username, u.discount_code,
+                          COALESCE(u.level_one_pct_override, rs.level_one_pct, 2) AS referral_pct,
+                          ca.status AS creator_status, ca.community_size, ca.community_description,
+                          ca.x_url, ca.youtube_url, ca.tiktok_url, ca.instagram_url, ca.twitch_url,
+                          ca.discord_url, ca.website_url
+                   FROM users u LEFT JOIN referral_settings rs ON rs.id = 1
+                   LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(u.wallet_address)
+                   WHERE LOWER(u.wallet_address) = LOWER(?)`,
+                  [creatorWallet],
+                  (creatorErr, creator) => {
+                    if (creatorErr) return res.status(500).json({ error: 'Unable to load creator details.' });
+                    res.json({ creator: creator || {}, network: network || [], notes: notes || [] });
+                  }
+                );
+              }
+            );
+          }
+        );
+      }
+    );
+  });
+});
+
+app.post('/api/bd/notes', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const creatorWallet = typeof req.body?.creator_wallet === 'string'
+    ? normalizeWalletAddress(req.body.creator_wallet)
+    : '';
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+  if (!creatorWallet || body.length < 1 || body.length > 2000) {
+    return res.status(400).json({ error: 'Choose an assigned creator and enter a note of up to 2,000 characters.' });
+  }
+  getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+    if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+    if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to this Business Development officer.' });
+    db.run(
+      `INSERT INTO business_development_notes (creator_wallet, officer_wallet, author_wallet, author_role, body)
+       VALUES (?, ?, ?, 'BD', ?)`,
+      [creatorWallet, req.walletAddress, req.walletAddress, body],
+      function(noteErr) {
+        if (noteErr) return res.status(500).json({ error: 'Unable to save private creator note.' });
+        res.status(201).json({ success: true, id: this.lastID });
+      }
+    );
+  });
+});
+
+app.post('/api/bd/presence', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const action = req.body?.action;
+  const officeStart = typeof req.body?.office_start === 'string' ? req.body.office_start : '';
+  const officeEnd = typeof req.body?.office_end === 'string' ? req.body.office_end : '';
+  const timezone = typeof req.body?.timezone === 'string' ? req.body.timezone.trim() : '';
+  const validTime = value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+  if (!['BREAK_START', 'BREAK_END', 'SET_OFFICE_HOURS'].includes(action) ||
+      (action === 'SET_OFFICE_HOURS' && (!validTime(officeStart) || !validTime(officeEnd) || officeStart >= officeEnd || timezone.length > 100))) {
+    return res.status(400).json({ error: 'Choose a valid work-status action and office-hours schedule.' });
+  }
+  if (action === 'SET_OFFICE_HOURS') {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+    } catch {
+      return res.status(400).json({ error: 'Enter a valid IANA timezone.' });
+    }
+  }
+  const eventType = action === 'SET_OFFICE_HOURS' ? 'OFFICE_HOURS_UPDATED' : action;
+  const save = () => db.run(
+    `INSERT INTO business_development_activity (wallet_address, session_token_hash, event_type)
+     VALUES (?, ?, ?)`,
+    [req.walletAddress, req.walletSessionTokenHash, eventType],
+    eventErr => {
+      if (eventErr) return res.status(500).json({ error: 'Unable to record your work-status change.' });
+      db.get(
+        `SELECT status, office_start, office_end, timezone, updated_at
+         FROM business_development_presence WHERE LOWER(wallet_address) = LOWER(?)`,
+        [req.walletAddress],
+        (loadErr, presence) => {
+          if (loadErr) return res.status(500).json({ error: 'Unable to load your updated work status.' });
+          res.json({ success: true, presence: getBusinessDevelopmentPresence(presence), updated_at: presence?.updated_at });
+        }
+      );
+    }
+  );
+  if (action === 'SET_OFFICE_HOURS') {
+    return db.run(
+      `INSERT INTO business_development_presence (wallet_address, office_start, office_end, timezone)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(wallet_address) DO UPDATE SET office_start = excluded.office_start,
+         office_end = excluded.office_end, timezone = excluded.timezone, updated_at = CURRENT_TIMESTAMP`,
+      [req.walletAddress, officeStart, officeEnd, timezone],
+      saveErr => saveErr
+        ? res.status(500).json({ error: 'Unable to save your office-hours schedule.' })
+        : save()
+    );
+  }
+  db.run(
+    `INSERT INTO business_development_presence (wallet_address, status)
+     VALUES (?, ?)
+     ON CONFLICT(wallet_address) DO UPDATE SET status = excluded.status, updated_at = CURRENT_TIMESTAMP`,
+    [req.walletAddress, action === 'BREAK_START' ? 'ON_BREAK' : 'AVAILABLE'],
+    saveErr => saveErr
+      ? res.status(500).json({ error: 'Unable to update your work status.' })
+      : save()
+  );
+});
+
+app.post('/api/bd/activity', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  if (req.body?.event_type !== 'HEARTBEAT') {
+    return res.status(400).json({ error: 'Only workspace activity heartbeats may be recorded here.' });
+  }
+  db.run(
+    `INSERT INTO business_development_activity (wallet_address, session_token_hash, event_type)
+     VALUES (?, ?, 'HEARTBEAT')`,
+    [req.walletAddress, req.walletSessionTokenHash],
+    err => {
+      if (err) return res.status(500).json({ error: 'Unable to record workspace activity.' });
+      res.json({ success: true });
+    }
+  );
+});
+
+app.get('/api/bd/messages', requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const creatorWallet = typeof req.query.creator_wallet === 'string' ? normalizeWalletAddress(req.query.creator_wallet) : '';
+  if (!creatorWallet) return res.status(400).json({ error: 'A valid creator wallet is required.' });
+  getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+    if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+    if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to this Business Development officer.' });
+    ensureBusinessDevelopmentConversation(creatorWallet, req.walletAddress, (conversationErr, conversationId) => {
+      if (conversationErr) return res.status(500).json({ error: 'Unable to open the private creator conversation.' });
+      db.all(
+        `SELECT id, author_wallet, author_role, body, created_at
+         FROM business_development_messages WHERE conversation_id = ?
+         ORDER BY created_at, id LIMIT 200`,
+        [conversationId],
+        (messagesErr, messages) => {
+          if (messagesErr) return res.status(500).json({ error: 'Unable to load private creator messages.' });
+          res.json({ conversation_id: conversationId, messages: messages || [] });
+        }
+      );
+    });
+  });
+});
+
+app.post('/api/bd/messages', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const creatorWallet = typeof req.body?.creator_wallet === 'string'
+    ? normalizeWalletAddress(req.body.creator_wallet)
+    : '';
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+  if (!creatorWallet || body.length < 1 || body.length > 5000) {
+    return res.status(400).json({ error: 'Choose an assigned creator and enter a message of up to 5,000 characters.' });
+  }
+  getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+    if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+    if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to this Business Development officer.' });
+    ensureBusinessDevelopmentConversation(creatorWallet, req.walletAddress, (conversationErr, conversationId) => {
+      if (conversationErr) return res.status(500).json({ error: 'Unable to open the private creator conversation.' });
+      db.run(
+        `INSERT INTO business_development_messages (conversation_id, author_wallet, author_role, body)
+         VALUES (?, ?, 'BD', ?)`,
+        [conversationId, req.walletAddress, body],
+        function(messageErr) {
+          if (messageErr) return res.status(500).json({ error: 'Unable to send private creator message.' });
+          db.run(
+            `UPDATE business_development_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+            [conversationId],
+            updateErr => {
+              if (updateErr) return res.status(500).json({ error: 'Message was saved, but the conversation timestamp could not be updated.' });
+              res.status(201).json({ success: true, conversation_id: conversationId, id: this.lastID });
+            }
+          );
+        }
+      );
+    });
+  });
+});
+
+app.get('/api/creator/bd/messages', requireWalletSession, (req, res) => {
+  db.get(
+    `SELECT id FROM business_development_conversations
+     WHERE LOWER(creator_wallet) = LOWER(?)`,
+    [req.walletAddress],
+    (conversationErr, conversation) => {
+      if (conversationErr) return res.status(500).json({ error: 'Unable to load your Business Development conversation.' });
+      if (!conversation) return res.json({ conversation_id: null, messages: [] });
+      db.all(
+        `SELECT id, author_role, body, created_at
+         FROM business_development_messages WHERE conversation_id = ?
+         ORDER BY created_at, id LIMIT 200`,
+        [conversation.id],
+        (messagesErr, messages) => {
+          if (messagesErr) return res.status(500).json({ error: 'Unable to load your Business Development messages.' });
+          res.json({ conversation_id: conversation.id, messages: messages || [] });
+        }
+      );
+    }
+  );
+});
+
+app.post('/api/creator/bd/messages', sensitiveLimiter, requireWalletSession, (req, res) => {
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+  if (body.length < 1 || body.length > 5000) {
+    return res.status(400).json({ error: 'Messages must be between 1 and 5,000 characters.' });
+  }
+  db.get(
+    `SELECT officer_wallet FROM business_development_creator_assignments
+     WHERE LOWER(creator_wallet) = LOWER(?)`,
+    [req.walletAddress],
+    (assignmentErr, assignment) => {
+      if (assignmentErr) return res.status(500).json({ error: 'Unable to load your Business Development contact.' });
+      if (!assignment) return res.status(404).json({ error: 'No Business Development contact is assigned to this creator.' });
+      ensureBusinessDevelopmentConversation(req.walletAddress, assignment.officer_wallet, (conversationErr, conversationId) => {
+        if (conversationErr) return res.status(500).json({ error: 'Unable to open your private Business Development conversation.' });
+        db.run(
+          `INSERT INTO business_development_messages (conversation_id, author_wallet, author_role, body)
+           VALUES (?, ?, 'CREATOR', ?)`,
+          [conversationId, req.walletAddress, body],
+          function(messageErr) {
+            if (messageErr) return res.status(500).json({ error: 'Unable to send your Business Development message.' });
+            db.run(
+              `UPDATE business_development_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+              [conversationId],
+              updateErr => {
+                if (updateErr) return res.status(500).json({ error: 'Message was saved, but the conversation timestamp could not be updated.' });
+                res.status(201).json({ success: true, conversation_id: conversationId, id: this.lastID });
+              }
+            );
+          }
+        );
+      });
+    }
+  );
+});
+
+app.get('/api/admin/business-development/messages', requireWalletSession, requireAdminSession, (req, res) => {
+  const conversationId = typeof req.query.conversation_id === 'string' ? req.query.conversation_id : '';
+  if (!conversationId) {
+    return db.all(
+      `SELECT c.id, c.creator_wallet, creator.username AS creator_username,
+              c.officer_wallet, c.updated_at,
+              (SELECT body FROM business_development_messages m
+               WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message
+       FROM business_development_conversations c
+       LEFT JOIN users creator ON LOWER(creator.wallet_address) = LOWER(c.creator_wallet)
+       ORDER BY c.updated_at DESC LIMIT 200`,
+      [],
+      (err, conversations) => {
+        if (err) return res.status(500).json({ error: 'Unable to load Business Development conversations.' });
+        return res.json({ conversations: conversations || [] });
+      }
+    );
+  }
+  db.get(
+    `SELECT id, creator_wallet, officer_wallet
+     FROM business_development_conversations WHERE id = ?`,
+    [conversationId],
+    (conversationErr, conversation) => {
+      if (conversationErr) return res.status(500).json({ error: 'Unable to load Business Development conversation.' });
+      if (!conversation) return res.status(404).json({ error: 'Business Development conversation not found.' });
+      db.all(
+        `SELECT id, author_wallet, author_role, body, created_at
+         FROM business_development_messages WHERE conversation_id = ?
+         ORDER BY created_at, id LIMIT 200`,
+        [conversation.id],
+        (messagesErr, messages) => {
+          if (messagesErr) return res.status(500).json({ error: 'Unable to load Business Development messages.' });
+          res.json({ conversation, messages: messages || [] });
+        }
+      );
+    }
+  );
+});
+
+app.post('/api/admin/business-development/messages', sensitiveLimiter, requireWalletSession, requireAdminSession, (req, res) => {
+  const conversationId = typeof req.body?.conversation_id === 'string' ? req.body.conversation_id : '';
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+  if (!conversationId || body.length < 1 || body.length > 5000) {
+    return res.status(400).json({ error: 'Choose a conversation and enter a message of up to 5,000 characters.' });
+  }
+  db.run(
+    `INSERT INTO business_development_messages (conversation_id, author_wallet, author_role, body)
+     SELECT id, ?, 'ADMIN', ? FROM business_development_conversations WHERE id = ?`,
+    [req.walletAddress, body, conversationId],
+    function(messageErr) {
+      if (messageErr) return res.status(500).json({ error: 'Unable to send administrator message.' });
+      if (this.changes !== 1) return res.status(404).json({ error: 'Business Development conversation not found.' });
+      db.run(
+        `UPDATE business_development_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        [conversationId],
+        updateErr => updateErr
+          ? res.status(500).json({ error: 'Message was saved, but the conversation timestamp could not be updated.' })
+          : res.status(201).json({ success: true })
+      );
+    }
+  );
+});
+
+app.get('/api/admin/business-development/notes', requireWalletSession, requireAdminSession, (req, res) => {
+  const creatorWallet = typeof req.query.creator_wallet === 'string'
+    ? normalizeWalletAddress(req.query.creator_wallet)
+    : '';
+  const walletFilter = creatorWallet ? 'WHERE LOWER(n.creator_wallet) = LOWER(?)' : '';
+  db.all(
+    `SELECT n.id, n.creator_wallet, creator.username AS creator_username,
+            n.officer_wallet, n.author_wallet, n.author_role, n.body, n.created_at
+     FROM business_development_notes n
+     LEFT JOIN users creator ON LOWER(creator.wallet_address) = LOWER(n.creator_wallet)
+     ${walletFilter}
+     ORDER BY n.created_at DESC, n.id DESC LIMIT 200`,
+    creatorWallet ? [creatorWallet] : [],
+    (err, notes) => {
+      if (err) return res.status(500).json({ error: 'Unable to load private Business Development notes.' });
+      res.json({ notes: notes || [] });
+    }
+  );
+});
+
+app.post('/api/admin/business-development/notes', sensitiveLimiter, requireWalletSession, requireAdminSession, (req, res) => {
+  const creatorWallet = typeof req.body?.creator_wallet === 'string'
+    ? normalizeWalletAddress(req.body.creator_wallet)
+    : '';
+  const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+  if (!creatorWallet || body.length < 1 || body.length > 2000) {
+    return res.status(400).json({ error: 'Choose a creator and enter a note of up to 2,000 characters.' });
+  }
+  db.get(
+    `SELECT officer_wallet FROM business_development_creator_assignments
+     WHERE LOWER(creator_wallet) = LOWER(?)`,
+    [creatorWallet],
+    (assignmentErr, assignment) => {
+      if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+      if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to a Business Development officer.' });
+      db.run(
+        `INSERT INTO business_development_notes
+         (creator_wallet, officer_wallet, author_wallet, author_role, body)
+         VALUES (?, ?, ?, 'ADMIN', ?)`,
+        [creatorWallet, assignment.officer_wallet, req.walletAddress, body],
+        function(noteErr) {
+          if (noteErr) return res.status(500).json({ error: 'Unable to save administrator note.' });
+          res.status(201).json({ success: true, id: this.lastID });
+        }
+      );
+    }
+  );
+});
+
+function createBusinessDevelopmentPromoRequest(req, res, requesterRole) {
+  const planId = Number(req.body?.plan_id);
+  const quantity = Number(req.body?.quantity);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  const creatorWallet = requesterRole === 'BD'
+    ? (typeof req.body?.creator_wallet === 'string' ? normalizeWalletAddress(req.body.creator_wallet) : '')
+    : req.walletAddress;
+  if (!Number.isInteger(planId) || planId <= 0 ||
+      !Number.isInteger(quantity) || quantity < 1 || quantity > 10 ||
+      reason.length < 10 || reason.length > 1000 ||
+      (requesterRole === 'BD' && !creatorWallet)) {
+    return res.status(400).json({ error: 'Choose a plan, request 1–10 accounts, and explain the intended promotion in 10–1,000 characters.' });
+  }
+  const insertRequest = () => db.run(
+    `INSERT INTO business_development_promo_requests
+     (requester_wallet, requester_role, creator_wallet, plan_id, quantity, reason)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [req.walletAddress, requesterRole, creatorWallet, planId, quantity, reason],
+    function(insertErr) {
+      if (insertErr) return res.status(500).json({ error: 'Unable to submit the free promo account request.' });
+      res.status(201).json({ success: true, request_id: this.lastID, status: 'PENDING' });
+    }
+  );
+  db.get('SELECT id FROM plans WHERE id = ? AND active = 1', [planId], (planErr, plan) => {
+    if (planErr) return res.status(500).json({ error: 'Unable to verify the selected plan.' });
+    if (!plan) return res.status(404).json({ error: 'The selected plan is not available.' });
+    if (requesterRole === 'CREATOR') {
+      return db.get(
+        `SELECT 1 FROM creator_applications
+         WHERE LOWER(wallet_address) = LOWER(?) AND status = 'APPROVED'`,
+        [req.walletAddress],
+        (creatorErr, creator) => {
+          if (creatorErr) return res.status(500).json({ error: 'Unable to verify creator access.' });
+          if (!creator) return res.status(403).json({ error: 'Only approved creators may request free promo accounts.' });
+          insertRequest();
+        }
+      );
+    }
+    getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+      if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+      if (!assignment) return res.status(404).json({ error: 'The selected creator is not assigned to this officer.' });
+      insertRequest();
+    });
+  });
+}
+
+app.post('/api/bd/promo-requests', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  createBusinessDevelopmentPromoRequest(req, res, 'BD');
+});
+
+app.get('/api/bd/promo-requests', requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  db.all(
+    `SELECT r.id, r.creator_wallet, u.username AS creator_username,
+            p.name AS plan_name, r.quantity, r.reason, r.status, r.created_at,
+            r.reviewed_at, r.issued_codes_json
+     FROM business_development_promo_requests r
+     JOIN plans p ON p.id = r.plan_id
+     LEFT JOIN users u ON LOWER(u.wallet_address) = LOWER(r.creator_wallet)
+     WHERE LOWER(r.requester_wallet) = LOWER(?)
+     ORDER BY r.created_at DESC LIMIT 100`,
+    [req.walletAddress],
+    (err, requests) => {
+      if (err) return res.status(500).json({ error: 'Unable to load your promo account requests.' });
+      res.json({ requests: requests || [] });
+    }
+  );
+});
+
+app.post('/api/creator/bd/promo-requests', sensitiveLimiter, requireWalletSession, (req, res) => {
+  createBusinessDevelopmentPromoRequest(req, res, 'CREATOR');
+});
+
+app.get('/api/creator/bd/promo-requests', requireWalletSession, (req, res) => {
+  db.all(
+    `SELECT r.id, p.name AS plan_name, r.quantity, r.reason, r.status, r.created_at,
+            r.reviewed_at, r.issued_codes_json
+     FROM business_development_promo_requests r
+     JOIN plans p ON p.id = r.plan_id
+     WHERE LOWER(r.requester_wallet) = LOWER(?) AND r.requester_role = 'CREATOR'
+     ORDER BY r.created_at DESC LIMIT 100`,
+    [req.walletAddress],
+    (err, requests) => {
+      if (err) return res.status(500).json({ error: 'Unable to load your promo account requests.' });
+      res.json({ requests: requests || [] });
+    }
+  );
 });
 
 app.get('/api/admin/operations/dashboard', requireWalletSession, requireAdminSession, (req, res) => {
@@ -4209,43 +6001,94 @@ app.get('/api/user/withdrawal-certificates', requireWalletSession, (req, res) =>
 });
 
 app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res) => {
-  const { wallet_address, username, discount_code } = req.body;
+  const { username, discount_code } = req.body;
+  const wallet = req.walletAddress;
+  const bdInviteCode = typeof req.body?.bd_invite_code === 'string'
+    ? req.body.bd_invite_code.trim().toUpperCase()
+    : '';
   if (typeof username !== 'string' || typeof discount_code !== 'string') {
     return res.status(400).json({ error: "Username and promo code are required." });
   }
 
   const cleanUsername = username.trim().toLowerCase();
   const cleanCode = discount_code.trim().toUpperCase();
-  if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername) || !/^[A-Z0-9_-]{4,20}$/.test(cleanCode)) {
+  if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername) || !/^[A-Z0-9_-]{4,20}$/.test(cleanCode) ||
+      (bdInviteCode && !/^BD-[A-F0-9]{16}$/.test(bdInviteCode))) {
     return res.status(400).json({ error: "Username must be 3-24 letters, numbers, or underscores; promo codes must be 4-20 letters, numbers, underscores, or hyphens." });
   }
 
-  db.get(
-    `SELECT * FROM users WHERE (LOWER(username) = ? OR UPPER(discount_code) = ?) AND LOWER(wallet_address) != LOWER(?)`,
-    [cleanUsername, cleanCode, wallet_address],
-    (err, existing) => {
-      if (err) return res.status(500).json({ error: err.message });
-      if (existing) {
-        if (existing.username.toLowerCase() === cleanUsername) {
-          return res.status(400).json({ error: "Username is already taken by another user." });
-        }
-        return res.status(400).json({ error: "Promo Code is already taken by another user." });
+  const checkInvite = callback => {
+    if (!bdInviteCode) return callback(null, null);
+    db.get(
+      `SELECT c.officer_wallet FROM business_development_invite_codes c
+       WHERE UPPER(c.code) = ?
+         AND (
+           EXISTS (SELECT 1 FROM business_development_staff staff
+                   WHERE LOWER(staff.wallet_address) = LOWER(c.officer_wallet) AND staff.active = 1)
+           OR EXISTS (
+             SELECT 1 FROM custom_staff_assignments a
+             JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+             JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+             WHERE LOWER(a.wallet_address) = LOWER(c.officer_wallet) AND a.active = 1
+           )
+         )`,
+      [bdInviteCode],
+      (inviteErr, invite) => {
+        if (inviteErr) return res.status(500).json({ error: 'Unable to verify the creator invitation code.' });
+        if (!invite) return res.status(400).json({ error: 'This Business Development invitation link is no longer valid.' });
+        db.get(
+          `SELECT officer_wallet FROM business_development_creator_assignments
+           WHERE LOWER(creator_wallet) = LOWER(?)`,
+          [wallet],
+          (assignmentErr, assignment) => {
+            if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+            if (assignment && assignment.officer_wallet.toLowerCase() !== invite.officer_wallet.toLowerCase()) {
+              return res.status(409).json({ error: 'This wallet already has a different Business Development contact.' });
+            }
+            callback(null, invite.officer_wallet);
+          }
+        );
       }
-
-      db.run(
-        `INSERT INTO users (wallet_address, username, discount_code) 
-         VALUES (?, ?, ?)
-         ON CONFLICT(wallet_address) DO UPDATE SET 
-         username = excluded.username, 
-         discount_code = excluded.discount_code`,
-        [wallet_address, cleanUsername, cleanCode],
-        (err2) => {
-          if (err2) return res.status(400).json({ error: "Failed to update profile." });
-          res.json({ success: true, message: "Profile updated successfully." });
+    );
+  };
+  checkInvite((inviteErr, officerWallet) => {
+    if (inviteErr) return;
+    db.get(
+      `SELECT * FROM users WHERE (LOWER(username) = ? OR UPPER(discount_code) = ?) AND LOWER(wallet_address) != LOWER(?)`,
+      [cleanUsername, cleanCode, wallet],
+      (err, existing) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (existing) {
+          if (existing.username.toLowerCase() === cleanUsername) {
+            return res.status(400).json({ error: "Username is already taken by another user." });
+          }
+          return res.status(400).json({ error: "Promo Code is already taken by another user." });
         }
-      );
-    }
-  );
+
+        db.run(
+          `INSERT INTO users (wallet_address, username, discount_code)
+           VALUES (?, ?, ?)
+           ON CONFLICT(wallet_address) DO UPDATE SET
+           username = excluded.username,
+           discount_code = excluded.discount_code`,
+          [wallet, cleanUsername, cleanCode],
+          err2 => {
+            if (err2) return res.status(400).json({ error: "Failed to update profile." });
+            if (!officerWallet) return res.json({ success: true, message: "Profile updated successfully." });
+            db.run(
+              `INSERT OR IGNORE INTO business_development_creator_assignments
+               (creator_wallet, officer_wallet, assigned_by) VALUES (?, ?, ?)`,
+              [wallet, officerWallet, officerWallet],
+              assignmentInsertErr => {
+                if (assignmentInsertErr) return res.status(500).json({ error: 'Profile saved, but the Business Development invitation could not be recorded.' });
+                res.json({ success: true, message: "Profile updated and Business Development contact assigned." });
+              }
+            );
+          }
+        );
+      }
+    );
+  });
 });
 
 app.post('/api/user/creator-application', sensitiveLimiter, requireTradeSignature, (req, res) => {
@@ -4990,6 +6833,683 @@ app.post('/api/admin/support-staff/action', sensitiveLimiter, requireTradeSignat
               ? rollback(500, 'Unable to release tickets assigned to the removed support wallet.')
               : persistAudit()
           );
+        }
+      );
+    });
+  });
+});
+
+app.get('/api/admin/staff-roles', requireWalletSession, requireAdminSession, (req, res) => {
+  db.all(
+    `SELECT r.id, r.name, r.created_at, r.updated_at, v.view_key
+     FROM custom_staff_roles r
+     LEFT JOIN custom_staff_role_views v ON v.role_id = r.id
+     WHERE r.active = 1 ORDER BY r.name COLLATE NOCASE, v.view_key`,
+    [],
+    (rolesErr, rows) => {
+      if (rolesErr) return res.status(500).json({ error: 'Unable to load custom staff roles.' });
+      const customRoles = new Map();
+      for (const row of rows || []) {
+        if (!customRoles.has(row.id)) {
+          customRoles.set(row.id, {
+            id: row.id,
+            key: `CUSTOM:${row.id}`,
+            name: row.name,
+            built_in: false,
+            views: []
+          });
+        }
+        if (row.view_key) customRoles.get(row.id).views.push(row.view_key);
+      }
+      db.all(
+        `SELECT wallet_address, 'SUPPORT' AS role_key, 'Support' AS role_name, created_at
+         FROM support_staff WHERE active = 1
+         UNION ALL
+         SELECT wallet_address, 'BUSINESS_DEVELOPMENT' AS role_key, 'Business Development' AS role_name, created_at
+         FROM business_development_staff WHERE active = 1
+         UNION ALL
+         SELECT a.wallet_address, 'CUSTOM:' || r.id AS role_key, r.name AS role_name, a.created_at
+         FROM custom_staff_assignments a
+         JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+         WHERE a.active = 1
+         ORDER BY role_name COLLATE NOCASE, wallet_address`,
+        [],
+        (assignmentsErr, assignments) => {
+          if (assignmentsErr) return res.status(500).json({ error: 'Unable to load staff role assignments.' });
+          res.json({
+            roles: [
+              { key: 'SUPPORT', name: 'Support', built_in: true, views: ['support_tickets', 'support_reviews'] },
+              { key: 'BUSINESS_DEVELOPMENT', name: 'Business Development', built_in: true, views: ['business_development'] },
+              ...customRoles.values()
+            ],
+            assignments: assignments || []
+          });
+        }
+      );
+    }
+  );
+});
+
+app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
+  const action = req.body?.action;
+  const roleId = Number(req.body?.role_id);
+  const hasRoleId = req.body?.role_id !== undefined && req.body?.role_id !== null && req.body?.role_id !== '';
+  const wallet = typeof req.body?.staff_wallet === 'string'
+    ? normalizeWalletAddress(req.body.staff_wallet.trim())
+    : '';
+  const roleKey = typeof req.body?.role_key === 'string' ? req.body.role_key : '';
+  const finish = (status, error) => res.status(status).json({ error });
+  const runTransaction = work => db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return finish(500, 'Unable to start staff role update.');
+      const rollback = (status, error) => db.run('ROLLBACK', () => finish(status, error));
+      work(rollback, () => db.run('COMMIT', commitErr => {
+        if (commitErr) return rollback(500, 'Unable to finish staff role update.');
+        res.json({ success: true });
+      }));
+    });
+  });
+  const saveRole = () => {
+    if (hasRoleId && (!Number.isInteger(roleId) || roleId <= 0)) {
+      return finish(400, 'Choose a valid custom role.');
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const views = Array.isArray(req.body?.views)
+      ? [...new Set(req.body.views.filter(view => typeof view === 'string'))]
+      : [];
+    if (!/^[A-Za-z][A-Za-z0-9 _-]{1,39}$/.test(name) ||
+        ['support', 'business development'].includes(name.toLowerCase()) ||
+        views.length === 0 || views.some(view => !CUSTOM_STAFF_VIEW_KEYS.has(view))) {
+      return finish(400, 'Enter a unique role name and select at least one supported workspace.');
+    }
+    runTransaction((rollback, commit) => {
+      const saveViews = savedRoleId => db.run(
+        'DELETE FROM custom_staff_role_views WHERE role_id = ?',
+        [savedRoleId],
+        deleteErr => {
+          if (deleteErr) return rollback(500, 'Unable to update custom role workspaces.');
+          let index = 0;
+          const addNext = () => {
+            if (index >= views.length) {
+              return db.run(
+                'INSERT INTO custom_staff_role_events (role_id, admin_wallet, action) VALUES (?, ?, ?)',
+                [savedRoleId, req.walletAddress, roleId ? 'UPDATE_ROLE' : 'CREATE_ROLE'],
+                auditErr => auditErr
+                  ? rollback(500, 'Unable to record custom role changes.')
+                  : commit()
+              );
+            }
+            db.run(
+              'INSERT INTO custom_staff_role_views (role_id, view_key) VALUES (?, ?)',
+              [savedRoleId, views[index++]],
+              insertErr => insertErr
+                ? rollback(500, 'Unable to save custom role workspace.')
+                : addNext()
+            );
+          };
+          addNext();
+        }
+      );
+      if (roleId) {
+        return db.run(
+          `UPDATE custom_staff_roles SET name = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND active = 1`,
+          [name, req.walletAddress, roleId],
+          function(updateErr) {
+            if (updateErr) {
+              return rollback(updateErr.code === 'SQLITE_CONSTRAINT' ? 409 : 500,
+                updateErr.code === 'SQLITE_CONSTRAINT' ? 'A role with that name already exists.' : 'Unable to update custom role.');
+            }
+            if (this.changes !== 1) return rollback(404, 'Custom staff role not found.');
+            saveViews(roleId);
+          }
+        );
+      }
+      db.run(
+        'INSERT INTO custom_staff_roles (name, created_by, updated_by) VALUES (?, ?, ?)',
+        [name, req.walletAddress, req.walletAddress],
+        function(insertErr) {
+          if (insertErr) {
+            return rollback(insertErr.code === 'SQLITE_CONSTRAINT' ? 409 : 500,
+              insertErr.code === 'SQLITE_CONSTRAINT' ? 'A role with that name already exists.' : 'Unable to create custom role.');
+          }
+          saveViews(this.lastID);
+        }
+      );
+    });
+  };
+  const deleteRole = () => {
+    if (!Number.isInteger(roleId) || roleId <= 0) return finish(400, 'Choose a valid custom role.');
+    runTransaction((rollback, commit) => {
+      db.get(
+        'SELECT COUNT(*) AS assignment_count FROM custom_staff_assignments WHERE role_id = ? AND active = 1',
+        [roleId],
+        (countErr, row) => {
+          if (countErr) return rollback(500, 'Unable to check custom role assignments.');
+          if (Number(row?.assignment_count) > 0) return rollback(409, 'Remove all staff assignments before deleting this role.');
+          db.run(
+            `UPDATE custom_staff_roles SET active = 0, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ? AND active = 1`,
+            [req.walletAddress, roleId],
+            function(updateErr) {
+              if (updateErr) return rollback(500, 'Unable to delete custom role.');
+              if (this.changes !== 1) return rollback(404, 'Custom staff role not found.');
+              db.run(
+                'INSERT INTO custom_staff_role_events (role_id, admin_wallet, action) VALUES (?, ?, ?)',
+                [roleId, req.walletAddress, 'REMOVE_ROLE'],
+                auditErr => auditErr
+                  ? rollback(500, 'Unable to record custom role removal.')
+                  : commit()
+              );
+            }
+          );
+        }
+      );
+    });
+  };
+  const assignRole = () => {
+    if (!wallet || !['SUPPORT', 'BUSINESS_DEVELOPMENT'].includes(roleKey) && !/^CUSTOM:[1-9]\d*$/.test(roleKey)) {
+      return finish(400, 'Choose a valid staff wallet and role.');
+    }
+    const assignmentKey = roleKey;
+    const customRoleId = roleKey.startsWith('CUSTOM:') ? Number(roleKey.slice(7)) : 0;
+    runTransaction((rollback, commit) => {
+      const checkExistingRoles = callback => db.all(
+        `SELECT 'SUPPORT' AS role_key FROM support_staff
+         WHERE LOWER(wallet_address) = LOWER(?) AND active = 1
+         UNION ALL
+         SELECT 'BUSINESS_DEVELOPMENT' AS role_key FROM business_development_staff
+         WHERE LOWER(wallet_address) = LOWER(?) AND active = 1
+         UNION ALL
+         SELECT 'CUSTOM:' || role_id AS role_key FROM custom_staff_assignments
+         WHERE LOWER(wallet_address) = LOWER(?) AND active = 1`,
+        [wallet, wallet, wallet],
+        callback
+      );
+      const persist = () => {
+        const saveAudit = () => db.run(
+          'INSERT INTO custom_staff_role_events (role_id, wallet_address, admin_wallet, action) VALUES (?, ?, ?, ?)',
+          [customRoleId || null, wallet, req.walletAddress, 'ASSIGN'],
+          auditErr => auditErr
+            ? rollback(500, 'Unable to record staff role assignment.')
+            : commit()
+        );
+        if (roleKey === 'SUPPORT') {
+          return db.run(
+            `INSERT INTO support_staff (wallet_address, role, active, created_by, created_at, updated_by, updated_at)
+             VALUES (?, 'SUPPORT', 1, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(wallet_address) DO UPDATE SET active = 1, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
+            [wallet, req.walletAddress, req.walletAddress],
+            saveErr => saveErr
+              ? rollback(500, 'Unable to assign Support access.')
+              : db.run(
+                'INSERT INTO support_staff_events (wallet_address, admin_wallet, action) VALUES (?, ?, ?)',
+                [wallet, req.walletAddress, 'ADD'],
+                auditErr => auditErr ? rollback(500, 'Unable to record Support role assignment.') : saveAudit()
+              )
+          );
+        }
+        if (roleKey === 'BUSINESS_DEVELOPMENT') {
+          return db.run(
+            `INSERT INTO business_development_staff (wallet_address, active, created_by, created_at, updated_by, updated_at)
+             VALUES (?, 1, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(wallet_address) DO UPDATE SET active = 1, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
+            [wallet, req.walletAddress, req.walletAddress],
+            saveErr => saveErr
+              ? rollback(500, 'Unable to assign Business Development access.')
+              : db.run(
+                'INSERT INTO business_development_staff_events (wallet_address, admin_wallet, action) VALUES (?, ?, ?)',
+                [wallet, req.walletAddress, 'ADD'],
+                auditErr => auditErr ? rollback(500, 'Unable to record Business Development role assignment.') : saveAudit()
+              )
+          );
+        }
+        db.run(
+          `INSERT INTO custom_staff_assignments (wallet_address, role_id, active, assigned_by, created_at, updated_at)
+           VALUES (?, ?, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+           ON CONFLICT(wallet_address) DO UPDATE SET role_id = excluded.role_id, active = 1,
+             assigned_by = excluded.assigned_by, updated_at = CURRENT_TIMESTAMP`,
+          [wallet, customRoleId, req.walletAddress],
+          saveErr => saveErr
+            ? rollback(500, 'Unable to assign custom staff role.')
+            : saveAudit()
+        );
+      };
+      if (customRoleId) {
+        return db.get(
+          'SELECT id FROM custom_staff_roles WHERE id = ? AND active = 1',
+          [customRoleId],
+          (roleErr, role) => {
+            if (roleErr) return rollback(500, 'Unable to verify custom staff role.');
+            if (!role) return rollback(404, 'Custom staff role not found.');
+            checkExistingRoles((existingErr, existing) => {
+              if (existingErr) return rollback(500, 'Unable to check existing staff access.');
+              if (existing?.some(item => item.role_key !== assignmentKey)) {
+                return rollback(409, 'Remove the wallet’s current staff role before assigning another one.');
+              }
+              persist();
+            });
+          }
+        );
+      }
+      checkExistingRoles((existingErr, existing) => {
+        if (existingErr) return rollback(500, 'Unable to check existing staff access.');
+        if (existing?.some(item => item.role_key !== assignmentKey)) {
+          return rollback(409, 'Remove the wallet’s current staff role before assigning another one.');
+        }
+        persist();
+      });
+    });
+  };
+  const removeAssignment = () => {
+    if (!wallet || !['SUPPORT', 'BUSINESS_DEVELOPMENT'].includes(roleKey) && !/^CUSTOM:[1-9]\d*$/.test(roleKey)) {
+      return finish(400, 'Choose a valid staff wallet and role.');
+    }
+    const customRoleId = roleKey.startsWith('CUSTOM:') ? Number(roleKey.slice(7)) : 0;
+    runTransaction((rollback, commit) => {
+      const finishRemoval = () => db.run(
+        'INSERT INTO custom_staff_role_events (role_id, wallet_address, admin_wallet, action) VALUES (?, ?, ?, ?)',
+        [customRoleId || null, wallet, req.walletAddress, 'REMOVE_ASSIGNMENT'],
+        auditErr => auditErr
+          ? rollback(500, 'Unable to record staff role removal.')
+          : commit()
+      );
+      const releaseTickets = callback => db.run(
+        `UPDATE support_tickets SET assigned_staff_wallet = NULL, assigned_at = NULL, updated_at = CURRENT_TIMESTAMP
+         WHERE LOWER(assigned_staff_wallet) = LOWER(?) AND status != 'CLOSED'`,
+        [wallet],
+        releaseErr => releaseErr
+          ? rollback(500, 'Unable to release tickets assigned to this staff wallet.')
+          : callback()
+      );
+      if (roleKey === 'SUPPORT') {
+        return db.run(
+          `UPDATE support_staff SET active = 0, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE LOWER(wallet_address) = LOWER(?) AND active = 1`,
+          [req.walletAddress, wallet],
+          function(updateErr) {
+            if (updateErr) return rollback(500, 'Unable to remove Support access.');
+            if (this.changes !== 1) return rollback(404, 'Active Support assignment not found.');
+            db.run(
+              'INSERT INTO support_staff_events (wallet_address, admin_wallet, action) VALUES (?, ?, ?)',
+              [wallet, req.walletAddress, 'REMOVE'],
+              auditErr => auditErr
+                ? rollback(500, 'Unable to record Support role removal.')
+                : releaseTickets(finishRemoval)
+            );
+          }
+        );
+      }
+      if (roleKey === 'BUSINESS_DEVELOPMENT') {
+        return db.run(
+          `UPDATE business_development_staff SET active = 0, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+           WHERE LOWER(wallet_address) = LOWER(?) AND active = 1`,
+          [req.walletAddress, wallet],
+          function(updateErr) {
+            if (updateErr) return rollback(500, 'Unable to remove Business Development access.');
+            if (this.changes !== 1) return rollback(404, 'Active Business Development assignment not found.');
+            db.run(
+              'INSERT INTO business_development_staff_events (wallet_address, admin_wallet, action) VALUES (?, ?, ?)',
+              [wallet, req.walletAddress, 'REMOVE'],
+              auditErr => auditErr ? rollback(500, 'Unable to record Business Development role removal.') : finishRemoval()
+            );
+          }
+        );
+      }
+      db.run(
+        `UPDATE custom_staff_assignments SET active = 0, updated_at = CURRENT_TIMESTAMP
+         WHERE LOWER(wallet_address) = LOWER(?) AND role_id = ? AND active = 1`,
+        [wallet, customRoleId],
+        function(updateErr) {
+          if (updateErr) return rollback(500, 'Unable to remove custom staff access.');
+          if (this.changes !== 1) return rollback(404, 'Active custom role assignment not found.');
+          db.get(
+            `SELECT 1 FROM custom_staff_role_views WHERE role_id = ? AND view_key = 'support_tickets'`,
+            [customRoleId],
+            (supportErr, supportAccess) => {
+              if (supportErr) return rollback(500, 'Unable to check Support assignment cleanup.');
+              return supportAccess ? releaseTickets(finishRemoval) : finishRemoval();
+            }
+          );
+        }
+      );
+    });
+  };
+
+  if (action === 'SAVE_ROLE') return saveRole();
+  if (action === 'DELETE_ROLE') return deleteRole();
+  if (action === 'ASSIGN') return assignRole();
+  if (action === 'REMOVE_ASSIGNMENT') return removeAssignment();
+  return finish(400, 'Choose a valid staff role action.');
+});
+
+app.get('/api/admin/business-development/staff', requireWalletSession, requireAdminSession, (req, res) => {
+  db.all(
+    `WITH business_development_officers AS (
+       SELECT wallet_address, 'Business Development' AS role_name, created_at
+       FROM business_development_staff WHERE active = 1
+       UNION ALL
+       SELECT a.wallet_address, r.name AS role_name, a.created_at
+       FROM custom_staff_assignments a
+       JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+       JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+       WHERE a.active = 1
+     )
+     SELECT s.wallet_address, s.role_name, s.created_at,
+            (SELECT COUNT(*) FROM business_development_creator_assignments a
+             WHERE LOWER(a.officer_wallet) = LOWER(s.wallet_address)) AS assigned_creators,
+            (SELECT MAX(activity.created_at) FROM business_development_activity activity
+             WHERE LOWER(activity.wallet_address) = LOWER(s.wallet_address)) AS last_activity
+     FROM business_development_officers s
+     ORDER BY s.created_at DESC`,
+    [],
+    (err, staff) => {
+      if (err) return res.status(500).json({ error: 'Unable to load Business Development staff.' });
+      res.json({ staff: staff || [] });
+    }
+  );
+});
+
+app.post('/api/admin/business-development/staff/action', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
+  const wallet = typeof req.body?.staff_wallet === 'string' ? normalizeWalletAddress(req.body.staff_wallet.trim()) : '';
+  const action = req.body?.action;
+  if (!wallet || !['ADD', 'REMOVE'].includes(action)) {
+    return res.status(400).json({ error: 'A valid wallet and Business Development staff action are required.' });
+  }
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return res.status(500).json({ error: 'Unable to start Business Development staff update.' });
+      const rollback = (status, error) => db.run('ROLLBACK', () => res.status(status).json({ error }));
+      const audit = () => db.run(
+        'INSERT INTO business_development_staff_events (wallet_address, admin_wallet, action) VALUES (?, ?, ?)',
+        [wallet, req.walletAddress, action],
+        auditErr => {
+          if (auditErr) return rollback(500, 'Unable to record Business Development staff audit event.');
+          db.run('COMMIT', commitErr => {
+            if (commitErr) return rollback(500, 'Unable to complete Business Development staff update.');
+            res.json({ success: true, active: action === 'ADD' });
+          });
+        }
+      );
+      if (action === 'ADD') {
+        return db.run(
+          `INSERT INTO business_development_staff (wallet_address, active, created_by, created_at, updated_by, updated_at)
+           VALUES (?, 1, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(wallet_address) DO UPDATE SET active = 1,
+             updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
+          [wallet, req.walletAddress, req.walletAddress],
+          saveErr => saveErr
+            ? rollback(500, 'Unable to add Business Development staff wallet.')
+            : audit()
+        );
+      }
+      db.run(
+        `UPDATE business_development_staff SET active = 0, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE ${getWalletType(wallet) === 'SOLANA' ? 'wallet_address = ?' : 'LOWER(wallet_address) = LOWER(?)'}
+           AND active = 1`,
+        [req.walletAddress, wallet],
+        function(removeErr) {
+          if (removeErr) return rollback(500, 'Unable to remove Business Development staff access.');
+          if (this.changes !== 1) return rollback(404, 'Active Business Development staff wallet not found.');
+          audit();
+        }
+      );
+    });
+  });
+});
+
+app.get('/api/admin/business-development/creators', requireWalletSession, requireAdminSession, (req, res) => {
+  db.all(
+    `SELECT u.wallet_address, u.username, u.discount_code,
+            COALESCE(u.level_one_pct_override, rs.level_one_pct, 2) AS referral_pct,
+            ca.status AS creator_status, assignment.officer_wallet,
+            officer.username AS officer_username
+     FROM users u
+     LEFT JOIN referral_settings rs ON rs.id = 1
+     LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(u.wallet_address)
+     LEFT JOIN business_development_creator_assignments assignment
+       ON LOWER(assignment.creator_wallet) = LOWER(u.wallet_address)
+     LEFT JOIN users officer ON LOWER(officer.wallet_address) = LOWER(assignment.officer_wallet)
+     WHERE u.username IS NOT NULL
+     ORDER BY u.username COLLATE NOCASE LIMIT 500`,
+    [],
+    (err, creators) => {
+      if (err) return res.status(500).json({ error: 'Unable to load creators and their assignments.' });
+      res.json({ creators: creators || [] });
+    }
+  );
+});
+
+app.post('/api/admin/business-development/assignments', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
+  const creatorWallet = typeof req.body?.creator_wallet === 'string' ? normalizeWalletAddress(req.body.creator_wallet) : '';
+  const officerWallet = typeof req.body?.officer_wallet === 'string' ? normalizeWalletAddress(req.body.officer_wallet) : '';
+  const action = req.body?.action;
+  if (!creatorWallet || !['ASSIGN', 'REMOVE'].includes(action) || (action === 'ASSIGN' && !officerWallet)) {
+    return res.status(400).json({ error: 'Choose a creator and a valid assignment action.' });
+  }
+  const creatorPredicate = getWalletType(creatorWallet) === 'SOLANA'
+    ? 'wallet_address = ?'
+    : 'LOWER(wallet_address) = LOWER(?)';
+  db.get(
+    `SELECT wallet_address FROM users WHERE ${creatorPredicate} AND username IS NOT NULL`,
+    [creatorWallet],
+    (creatorErr, creator) => {
+      if (creatorErr) return res.status(500).json({ error: 'Unable to verify creator profile.' });
+      if (!creator) return res.status(404).json({ error: 'Creator profile not found.' });
+      if (action === 'REMOVE') {
+        return db.run(
+          `DELETE FROM business_development_creator_assignments WHERE ${getWalletType(creatorWallet) === 'SOLANA' ? 'creator_wallet = ?' : 'LOWER(creator_wallet) = LOWER(?)'}`,
+          [creatorWallet],
+          function(removeErr) {
+            if (removeErr) return res.status(500).json({ error: 'Unable to remove creator assignment.' });
+            if (this.changes !== 1) return res.status(404).json({ error: 'Creator is not assigned to a Business Development officer.' });
+            res.json({ success: true, assigned: false });
+          }
+        );
+      }
+      const officerPredicate = getWalletType(officerWallet) === 'SOLANA'
+        ? 'wallet_address = ?'
+        : 'LOWER(wallet_address) = LOWER(?)';
+      db.get(
+        `SELECT wallet_address FROM business_development_staff
+         WHERE ${officerPredicate} AND active = 1`,
+        [officerWallet],
+        (officerErr, officer) => {
+          if (officerErr) return res.status(500).json({ error: 'Unable to verify Business Development officer.' });
+          const saveAssignment = verifiedOfficer => db.run(
+            `INSERT INTO business_development_creator_assignments
+             (creator_wallet, officer_wallet, assigned_by)
+             VALUES (?, ?, ?)
+             ON CONFLICT(creator_wallet) DO UPDATE SET officer_wallet = excluded.officer_wallet,
+               assigned_by = excluded.assigned_by, updated_at = CURRENT_TIMESTAMP`,
+            [creator.wallet_address, verifiedOfficer.wallet_address, req.walletAddress],
+            saveErr => saveErr
+              ? res.status(500).json({ error: 'Unable to assign creator to Business Development officer.' })
+              : res.json({ success: true, assigned: true, officer_wallet: verifiedOfficer.wallet_address })
+          );
+          if (officer) return saveAssignment(officer);
+          db.get(
+            `SELECT a.wallet_address FROM custom_staff_assignments a
+             JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+             JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+             WHERE ${officerPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1`,
+            [officerWallet],
+            (customOfficerErr, customOfficer) => {
+              if (customOfficerErr) return res.status(500).json({ error: 'Unable to verify custom Business Development officer.' });
+              if (!customOfficer) return res.status(404).json({ error: 'Active Business Development officer not found.' });
+              saveAssignment(customOfficer);
+            }
+          );
+        }
+      );
+    }
+  );
+});
+
+app.get('/api/admin/staff-work-ips', requireWalletSession, requireAdminSession, (req, res) => {
+  db.all(
+    `WITH staff AS (
+       SELECT wallet_address, 'SUPPORT' AS role FROM support_staff WHERE active = 1
+       UNION ALL
+       SELECT wallet_address, 'BUSINESS_DEVELOPMENT' AS role FROM business_development_staff WHERE active = 1
+       UNION ALL
+       SELECT a.wallet_address, r.name AS role
+       FROM custom_staff_assignments a
+       JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+       WHERE a.active = 1
+     )
+     SELECT staff.wallet_address, staff.role,
+            GROUP_CONCAT(DISTINCT allowed.ip_address) AS approved_ips,
+            COUNT(DISTINCT allowed.ip_address) AS approved_ip_count
+     FROM staff LEFT JOIN staff_work_ips allowed
+       ON LOWER(allowed.wallet_address) = LOWER(staff.wallet_address)
+     GROUP BY staff.wallet_address, staff.role ORDER BY staff.role, staff.wallet_address`,
+    [],
+    (staffErr, staff) => {
+      if (staffErr) return res.status(500).json({ error: 'Unable to load approved staff work locations.' });
+      db.all(
+        `SELECT wallet_address, ip_address, MAX(created_at) AS last_attempt_at,
+                COUNT(*) AS attempt_count
+         FROM staff_ip_access_attempts WHERE created_at >= datetime('now', '-90 days')
+         GROUP BY LOWER(wallet_address), ip_address
+         ORDER BY last_attempt_at DESC LIMIT 200`,
+        [],
+        (attemptErr, attempts) => {
+          if (attemptErr) return res.status(500).json({ error: 'Unable to load unapproved staff location attempts.' });
+          res.json({ staff: staff || [], attempts: attempts || [] });
+        }
+      );
+    }
+  );
+});
+
+app.post('/api/admin/staff-work-ips/action', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
+  const wallet = typeof req.body?.staff_wallet === 'string' ? normalizeWalletAddress(req.body.staff_wallet) : '';
+  const ipAddress = typeof req.body?.ip_address === 'string' ? req.body.ip_address.trim() : '';
+  const action = req.body?.action;
+  if (!wallet || net.isIP(ipAddress) === 0 || !['APPROVE', 'REMOVE'].includes(action)) {
+    return res.status(400).json({ error: 'Choose a staff wallet, valid IP address, and location action.' });
+  }
+  if (action === 'APPROVE') {
+    return db.get(
+      'SELECT COUNT(*) AS count FROM staff_work_ips WHERE LOWER(wallet_address) = LOWER(?)',
+      [wallet],
+      (countErr, row) => {
+        if (countErr) return res.status(500).json({ error: 'Unable to count approved staff locations.' });
+        db.get(
+          `SELECT 1 FROM staff_work_ips WHERE LOWER(wallet_address) = LOWER(?) AND ip_address = ?`,
+          [wallet, ipAddress],
+          (existingErr, existing) => {
+            if (existingErr) return res.status(500).json({ error: 'Unable to verify the requested staff location.' });
+            if (existing) return res.json({ success: true, approved: true });
+            if (Number(row?.count) >= 2) return res.status(409).json({ error: 'Staff accounts may use no more than two approved work IP addresses.' });
+            db.run(
+              'INSERT INTO staff_work_ips (wallet_address, ip_address, approved_by) VALUES (?, ?, ?)',
+              [wallet, ipAddress, req.walletAddress],
+              insertErr => insertErr
+                ? res.status(500).json({ error: 'Unable to approve staff work location.' })
+                : res.json({ success: true, approved: true })
+            );
+          }
+        );
+      }
+    );
+  }
+  db.run(
+    `DELETE FROM staff_work_ips WHERE LOWER(wallet_address) = LOWER(?) AND ip_address = ?`,
+    [wallet, ipAddress],
+    function(removeErr) {
+      if (removeErr) return res.status(500).json({ error: 'Unable to remove approved staff work location.' });
+      if (this.changes !== 1) return res.status(404).json({ error: 'Approved staff work location not found.' });
+      res.json({ success: true, approved: false });
+    }
+  );
+});
+
+app.get('/api/admin/business-development/promo-requests', requireWalletSession, requireAdminSession, (req, res) => {
+  db.all(
+    `SELECT r.id, r.requester_wallet, requester.username AS requester_username,
+            r.requester_role, r.creator_wallet, creator.username AS creator_username,
+            p.name AS plan_name, r.quantity, r.reason, r.status, r.created_at,
+            r.reviewed_by, r.reviewed_at, r.issued_codes_json
+     FROM business_development_promo_requests r
+     JOIN plans p ON p.id = r.plan_id
+     LEFT JOIN users requester ON LOWER(requester.wallet_address) = LOWER(r.requester_wallet)
+     LEFT JOIN users creator ON LOWER(creator.wallet_address) = LOWER(r.creator_wallet)
+     ORDER BY CASE r.status WHEN 'PENDING' THEN 0 ELSE 1 END, r.created_at DESC LIMIT 200`,
+    [],
+    (err, requests) => {
+      if (err) return res.status(500).json({ error: 'Unable to load free promo account requests.' });
+      res.json({ requests: requests || [] });
+    }
+  );
+});
+
+app.post('/api/admin/business-development/promo-requests/action', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
+  const requestId = Number(req.body?.request_id);
+  const action = req.body?.action;
+  if (!Number.isInteger(requestId) || requestId <= 0 || !['APPROVE', 'REJECT'].includes(action)) {
+    return res.status(400).json({ error: 'Choose a valid promo account request and review action.' });
+  }
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return res.status(500).json({ error: 'Unable to start promo account request review.' });
+      const rollback = (status, error) => db.run('ROLLBACK', () => res.status(status).json({ error }));
+      db.get(
+        `SELECT r.*, p.name AS plan_name FROM business_development_promo_requests r
+         JOIN plans p ON p.id = r.plan_id WHERE r.id = ?`,
+        [requestId],
+        (requestErr, request) => {
+          if (requestErr) return rollback(500, 'Unable to load promo account request.');
+          if (!request) return rollback(404, 'Promo account request not found.');
+          if (request.status !== 'PENDING') return rollback(409, 'This promo account request has already been reviewed.');
+          if (action === 'REJECT') {
+            return db.run(
+              `UPDATE business_development_promo_requests
+               SET status = 'REJECTED', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND status = 'PENDING'`,
+              [req.walletAddress, request.id],
+              updateErr => {
+                if (updateErr) return rollback(500, 'Unable to reject promo account request.');
+                db.run('COMMIT', commitErr => commitErr
+                  ? rollback(500, 'Unable to finish promo account request review.')
+                  : res.json({ success: true, status: 'REJECTED' }));
+              }
+            );
+          }
+          db.get('SELECT id FROM plans WHERE id = ? AND active = 1', [request.plan_id], (planErr, plan) => {
+            if (planErr) return rollback(500, 'Unable to verify the requested account plan.');
+            if (!plan) return rollback(409, 'The requested account plan is no longer available.');
+            const codes = [];
+            const createCode = index => {
+              if (index >= Number(request.quantity)) {
+                return db.run(
+                  `UPDATE business_development_promo_requests
+                   SET status = 'APPROVED', reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP,
+                       issued_codes_json = ?
+                   WHERE id = ? AND status = 'PENDING'`,
+                  [req.walletAddress, JSON.stringify(codes), request.id],
+                  updateErr => {
+                    if (updateErr) return rollback(500, 'Unable to approve promo account request.');
+                    db.run('COMMIT', commitErr => commitErr
+                      ? rollback(500, 'Unable to finish promo account request review.')
+                      : res.json({ success: true, status: 'APPROVED', codes, plan_name: request.plan_name }));
+                  }
+                );
+              }
+              const code = `FREE-${crypto.randomBytes(10).toString('hex').toUpperCase()}`;
+              db.run(
+                `INSERT INTO promo_codes (code, plan_id, created_by) VALUES (?, ?, ?)`,
+                [code, request.plan_id, req.walletAddress],
+                insertErr => {
+                  if (insertErr) return rollback(500, 'Unable to issue the requested promo account code.');
+                  codes.push(code);
+                  createCode(index + 1);
+                }
+              );
+            };
+            createCode(0);
+          });
         }
       );
     });
@@ -6881,7 +9401,7 @@ app.post('/api/admin/users/accounts', sensitiveLimiter, requireTradeSignature, r
                FROM referral_withdrawals rw
                WHERE LOWER(rw.wallet_address) = LOWER(?)
                ORDER BY created_at DESC`,
-              [wallet, wallet, wallet],
+              [wallet],
               (transactionsErr, transactions) => {
                 if (transactionsErr) return res.status(500).json({ error: "Unable to load this user's financial transactions." });
                 res.json({ accounts: rows, financial_transactions: transactions || [], ...security });

@@ -200,6 +200,303 @@ function initTables() {
     )`);
     db.run('CREATE INDEX IF NOT EXISTS idx_support_staff_events_wallet_created ON support_staff_events(wallet_address, created_at DESC)');
 
+    db.run(`CREATE TABLE IF NOT EXISTS custom_staff_roles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_by TEXT,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_staff_roles_active_name
+      ON custom_staff_roles(name COLLATE NOCASE) WHERE active = 1`);
+    db.run(`CREATE TABLE IF NOT EXISTS custom_staff_role_views (
+      role_id INTEGER NOT NULL,
+      view_key TEXT NOT NULL CHECK(view_key IN (
+        'support_tickets', 'support_reviews', 'business_development', 'staff_activity'
+      )),
+      PRIMARY KEY(role_id, view_key),
+      FOREIGN KEY(role_id) REFERENCES custom_staff_roles(id) ON DELETE CASCADE
+    )`);
+    db.get(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'custom_staff_role_views'`,
+      (schemaErr, schemaRow) => {
+        if (schemaErr) return console.error('Unable to inspect custom staff role view constraints', schemaErr.message);
+        if (schemaRow?.sql?.includes('staff_activity')) return;
+        db.run('BEGIN IMMEDIATE', beginErr => {
+          if (beginErr) return console.error('Unable to begin custom staff role view migration', beginErr.message);
+          const rollback = (label, err) => db.run('ROLLBACK', () => console.error(label, err?.message));
+          db.run('ALTER TABLE custom_staff_role_views RENAME TO custom_staff_role_views_legacy', renameErr => {
+            if (renameErr) return rollback('Unable to prepare custom staff role view migration', renameErr);
+            db.run(`CREATE TABLE custom_staff_role_views (
+              role_id INTEGER NOT NULL,
+              view_key TEXT NOT NULL CHECK(view_key IN (
+                'support_tickets', 'support_reviews', 'business_development', 'staff_activity'
+              )),
+              PRIMARY KEY(role_id, view_key),
+              FOREIGN KEY(role_id) REFERENCES custom_staff_roles(id) ON DELETE CASCADE
+            )`, createErr => {
+              if (createErr) return rollback('Unable to create migrated custom staff role views', createErr);
+              db.run(
+                'INSERT INTO custom_staff_role_views (role_id, view_key) SELECT role_id, view_key FROM custom_staff_role_views_legacy',
+                copyErr => {
+                  if (copyErr) return rollback('Unable to copy custom staff role views', copyErr);
+                  db.run('DROP TABLE custom_staff_role_views_legacy', dropErr => {
+                    if (dropErr) return rollback('Unable to finish custom staff role view migration', dropErr);
+                    db.run('COMMIT', commitErr => {
+                      if (commitErr) rollback('Unable to commit custom staff role view migration', commitErr);
+                    });
+                  });
+                }
+              );
+            });
+          });
+        });
+      }
+    );
+    db.run(`CREATE TABLE IF NOT EXISTS custom_staff_assignments (
+      wallet_address TEXT PRIMARY KEY,
+      role_id INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      assigned_by TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(role_id) REFERENCES custom_staff_roles(id)
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_custom_staff_assignments_role ON custom_staff_assignments(role_id, active)');
+    db.run(`CREATE TABLE IF NOT EXISTS custom_staff_role_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      role_id INTEGER,
+      wallet_address TEXT,
+      admin_wallet TEXT NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('CREATE_ROLE', 'UPDATE_ROLE', 'REMOVE_ROLE', 'ASSIGN', 'REMOVE_ASSIGNMENT')),
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(role_id) REFERENCES custom_staff_roles(id)
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS staff_shift_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      minimum_active_percent INTEGER NOT NULL DEFAULT 65 CHECK(minimum_active_percent BETWEEN 0 AND 100),
+      updated_by TEXT,
+      updated_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER) * 1000)
+    )`);
+    db.run(`INSERT OR IGNORE INTO staff_shift_settings (id, minimum_active_percent) VALUES (1, 65)`);
+    db.run(`CREATE TABLE IF NOT EXISTS staff_shifts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      wallet_address TEXT NOT NULL,
+      staff_role TEXT NOT NULL,
+      session_token_hash TEXT NOT NULL,
+      agreement_version TEXT NOT NULL,
+      agreement_accepted_at INTEGER NOT NULL,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      active_seconds INTEGER NOT NULL DEFAULT 0,
+      inactive_seconds INTEGER NOT NULL DEFAULT 0,
+      last_heartbeat_at INTEGER NOT NULL,
+      presence_status TEXT NOT NULL DEFAULT 'WORKING' CHECK(presence_status IN ('WORKING', 'ON_BREAK')),
+      presence_updated_at INTEGER NOT NULL DEFAULT 0,
+      target_active_percent INTEGER NOT NULL CHECK(target_active_percent BETWEEN 0 AND 100)
+    )`);
+    db.all('PRAGMA table_info(staff_shifts)', (schemaErr, columns) => {
+      if (schemaErr) return console.error('Unable to inspect staff shift schema', schemaErr.message);
+      const existing = new Set((columns || []).map(column => column.name));
+      const additions = [
+        ['presence_status', "TEXT NOT NULL DEFAULT 'WORKING'"],
+        ['presence_updated_at', 'INTEGER NOT NULL DEFAULT 0']
+      ].filter(([name]) => !existing.has(name));
+      const addNext = index => {
+        if (index >= additions.length) return;
+        const [name, type] = additions[index];
+        db.run(`ALTER TABLE staff_shifts ADD COLUMN ${name} ${type}`, alterErr => {
+          if (alterErr) return console.error(`Unable to add staff_shifts.${name}`, alterErr.message);
+          addNext(index + 1);
+        });
+      };
+      addNext(0);
+    });
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_shifts_one_active_wallet
+      ON staff_shifts(LOWER(wallet_address)) WHERE ended_at IS NULL`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_staff_shifts_started ON staff_shifts(started_at DESC)`);
+    db.run(`CREATE TABLE IF NOT EXISTS staff_shift_hourly_activity (
+      shift_id INTEGER NOT NULL,
+      hour_index INTEGER NOT NULL CHECK(hour_index >= 0),
+      active_seconds INTEGER NOT NULL DEFAULT 0,
+      inactive_seconds INTEGER NOT NULL DEFAULT 0,
+      justification TEXT,
+      justification_submitted_at INTEGER,
+      PRIMARY KEY(shift_id, hour_index),
+      FOREIGN KEY(shift_id) REFERENCES staff_shifts(id)
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS staff_activity_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      shift_id INTEGER,
+      wallet_address TEXT NOT NULL,
+      staff_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      response_status INTEGER,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY(shift_id) REFERENCES staff_shifts(id)
+    )`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_staff_activity_events_wallet_time
+      ON staff_activity_events(LOWER(wallet_address), created_at DESC)`);
+    db.run(`CREATE TABLE IF NOT EXISTS staff_daily_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      wallet_address TEXT NOT NULL,
+      day TEXT NOT NULL,
+      entry_type TEXT NOT NULL CHECK(entry_type IN ('NOTE', 'ACTION', 'TASK')),
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`);
+    db.run(`CREATE INDEX IF NOT EXISTS idx_staff_daily_entries_wallet_day
+      ON staff_daily_entries(LOWER(wallet_address), day, created_at DESC)`);
+
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_staff (
+      wallet_address TEXT PRIMARY KEY,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_by TEXT,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_staff_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      wallet_address TEXT NOT NULL,
+      admin_wallet TEXT NOT NULL,
+      action TEXT NOT NULL CHECK(action IN ('ADD', 'REMOVE')),
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_staff_events_wallet_created ON business_development_staff_events(wallet_address, created_at DESC)');
+
+    db.run(`CREATE TABLE IF NOT EXISTS staff_work_ips (
+      wallet_address TEXT NOT NULL,
+      ip_address TEXT NOT NULL,
+      approved_by TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(wallet_address, ip_address)
+    )`);
+    db.run(`CREATE TRIGGER IF NOT EXISTS staff_work_ips_max_two
+      BEFORE INSERT ON staff_work_ips
+      WHEN NOT EXISTS (
+        SELECT 1 FROM staff_work_ips
+        WHERE LOWER(wallet_address) = LOWER(NEW.wallet_address)
+          AND ip_address = NEW.ip_address
+      ) AND (
+        SELECT COUNT(*) FROM staff_work_ips
+        WHERE LOWER(wallet_address) = LOWER(NEW.wallet_address)
+      ) >= 2
+      BEGIN
+        SELECT RAISE(ABORT, 'Staff accounts may use no more than two approved work IP addresses.');
+      END`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_staff_work_ips_ip ON staff_work_ips(ip_address)');
+    db.run(`CREATE TABLE IF NOT EXISTS staff_ip_access_attempts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      wallet_address TEXT NOT NULL,
+      ip_address TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_staff_ip_access_attempts_wallet_created ON staff_ip_access_attempts(wallet_address, created_at DESC)');
+
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_presence (
+      wallet_address TEXT PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'AVAILABLE' CHECK(status IN ('AVAILABLE', 'ON_BREAK')),
+      office_start TEXT NOT NULL DEFAULT '09:00',
+      office_end TEXT NOT NULL DEFAULT '17:00',
+      timezone TEXT NOT NULL DEFAULT 'UTC',
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      wallet_address TEXT NOT NULL,
+      session_token_hash TEXT NOT NULL,
+      event_type TEXT NOT NULL CHECK(event_type IN ('SIGN_IN', 'HEARTBEAT', 'BREAK_START', 'BREAK_END', 'OFFICE_HOURS_UPDATED', 'CREATOR_VIEWED')),
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_business_development_activity_sign_in
+      ON business_development_activity(session_token_hash) WHERE event_type = 'SIGN_IN'`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_activity_wallet_created ON business_development_activity(wallet_address, created_at DESC)');
+
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_creator_assignments (
+      creator_wallet TEXT PRIMARY KEY,
+      officer_wallet TEXT NOT NULL,
+      assigned_by TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_assignments_officer ON business_development_creator_assignments(officer_wallet, updated_at DESC)');
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_invite_codes (
+      officer_wallet TEXT PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      creator_wallet TEXT NOT NULL,
+      officer_wallet TEXT NOT NULL,
+      author_wallet TEXT NOT NULL,
+      author_role TEXT NOT NULL DEFAULT 'BD' CHECK(author_role IN ('BD', 'ADMIN')),
+      body TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_notes_creator_created ON business_development_notes(creator_wallet, created_at DESC)');
+    db.all('PRAGMA table_info(business_development_notes)', (err, columns) => {
+      if (err) {
+        console.error('Unable to inspect Business Development notes schema', err.message);
+        return;
+      }
+      const existing = new Set(columns.map(column => column.name));
+      const additions = [
+        ['author_wallet', 'TEXT'],
+        ['author_role', "TEXT NOT NULL DEFAULT 'BD'"]
+      ].filter(([name]) => !existing.has(name));
+      const addNextColumn = index => {
+        if (index >= additions.length) return;
+        const [name, type] = additions[index];
+        db.run(`ALTER TABLE business_development_notes ADD COLUMN ${name} ${type}`, alterErr => {
+          if (alterErr) {
+            console.error(`Unable to add business_development_notes.${name}`, alterErr.message);
+            return;
+          }
+          addNextColumn(index + 1);
+        });
+      };
+      addNextColumn(0);
+    });
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_conversations (
+      id TEXT PRIMARY KEY,
+      creator_wallet TEXT NOT NULL,
+      officer_wallet TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(creator_wallet, officer_wallet)
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id TEXT NOT NULL,
+      author_wallet TEXT NOT NULL,
+      author_role TEXT NOT NULL CHECK(author_role IN ('BD', 'CREATOR', 'ADMIN')),
+      body TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(conversation_id) REFERENCES business_development_conversations(id)
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_messages_conversation ON business_development_messages(conversation_id, created_at, id)');
+
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_promo_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      requester_wallet TEXT NOT NULL,
+      requester_role TEXT NOT NULL CHECK(requester_role IN ('BD', 'CREATOR')),
+      creator_wallet TEXT,
+      plan_id INTEGER NOT NULL,
+      quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 10),
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED')),
+      reviewed_by TEXT,
+      reviewed_at DATETIME,
+      issued_codes_json TEXT NOT NULL DEFAULT '[]',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(plan_id) REFERENCES plans(id)
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_promo_requests_status_created ON business_development_promo_requests(status, created_at DESC)');
+
     db.run(`CREATE TABLE IF NOT EXISTS wallet_disclaimer_acceptances (
       wallet_address TEXT NOT NULL,
       version TEXT NOT NULL,

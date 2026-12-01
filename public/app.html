@@ -121,6 +121,8 @@
             </details>
             <button id="admin-nav-item" class="nav-tab admin-tab" onclick="switchView('adminView')">Admin Control</button>
             <button id="support-nav-item" class="nav-tab" onclick="switchView('supportStaffView')" hidden>Support</button>
+            <button id="business-development-nav-item" class="nav-tab" onclick="switchView('businessDevelopmentView')" hidden>BD Workspace</button>
+            <button id="staff-activity-nav-item" class="nav-tab" onclick="switchView('staffActivityView')" hidden>Staff activity</button>
         </nav>
 
         <div class="header-actions">
@@ -166,6 +168,122 @@
             </div>
             <button type="button" class="btn-wallet" onclick="switchView('profileView'); switchProfileSection('profile-support-panel')">Need help? Create a support ticket</button>
         </aside>
+        <section id="staff-shift-banner" class="staff-shift-banner" aria-live="polite" hidden>
+            <div class="staff-shift-heading">
+                <div><span class="battlepass-eyebrow">STAFF SHIFT</span><strong id="staff-shift-status">Loading shift…</strong></div>
+                <div class="staff-shift-actions">
+                    <button id="staff-shift-start" class="btn-wallet" type="button">Review agreement &amp; start shift</button>
+                    <button id="staff-shift-presence" class="btn-sell" type="button" hidden>Mark as on break</button>
+                    <button id="staff-shift-end" class="btn-sell" type="button" hidden>End shift</button>
+                </div>
+            </div>
+            <div id="staff-shift-metrics" class="staff-shift-metrics"></div>
+            <div id="staff-shift-hour-meter" class="staff-shift-hour-meter" hidden></div>
+            <div id="staff-shift-pending-notes" class="staff-shift-pending-notes"></div>
+            <p id="staff-shift-toast" class="staff-shift-toast" role="status" aria-live="polite" hidden></p>
+            <details id="staff-daily-calendar" class="staff-daily-calendar">
+                <summary>My work calendar &amp; daily journal</summary>
+                <div class="account-calendar-heading">
+                    <div><h3>Daily work record</h3><p>Shift activity is grouped by UTC calendar day for consistent staff and admin records. Add notes, completed actions, or future tasks.</p></div>
+                    <div class="account-calendar-month-controls">
+                        <button id="staff-calendar-previous" class="btn-wallet" type="button" aria-label="Previous month">‹</button>
+                        <strong id="staff-calendar-month" class="account-calendar-month"></strong>
+                        <button id="staff-calendar-next" class="btn-wallet" type="button" aria-label="Next month">›</button>
+                    </div>
+                </div>
+                <div id="staff-calendar-summary" class="staff-shift-metrics"></div>
+                <div class="account-calendar-weekdays" aria-hidden="true">
+                    <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+                </div>
+                <div id="staff-work-calendar-grid" class="account-calendar-grid"></div>
+                <details id="staff-work-day-editor" class="staff-work-day-editor">
+                    <summary id="staff-work-day-title">Expand a day for its details and notes</summary>
+                    <p id="staff-work-day-stats" class="account-journal-help"></p>
+                    <div id="staff-work-day-entries" class="support-card-list"></div>
+                    <form id="staff-daily-entry-form" class="staff-daily-entry-form">
+                        <label for="staff-daily-entry-type">Record</label>
+                        <select id="staff-daily-entry-type"><option value="NOTE">Work note</option><option value="ACTION">Completed action</option><option value="TASK">Task / follow-up</option></select>
+                        <label for="staff-daily-entry-body">Details</label>
+                        <textarea id="staff-daily-entry-body" rows="2" minlength="3" maxlength="1200" required placeholder="Add a concise note or action for this day"></textarea>
+                        <button class="btn-wallet" type="submit">Add to day</button>
+                    </form>
+                    <p id="staff-daily-entry-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </details>
+            </details>
+            <p class="support-note">Activity sensing uses only Blastrr page visibility and recent in-app interaction. It does not collect keystrokes, message contents, screenshots, camera data, or off-platform activity. Activity percentage is a time-presence indicator, not a measure of work quality.</p>
+        </section>
+        <dialog id="staff-shift-start-dialog" class="staff-shift-dialog">
+            <form method="dialog" class="staff-shift-dialog-shell">
+                <div class="staff-shift-dialog-header">
+                    <div><span class="battlepass-eyebrow">SHIFT START</span><h2>Life &amp; Culture at Blastrr</h2></div>
+                    <button class="btn-sell" value="cancel" aria-label="Close agreement">Close</button>
+                </div>
+                <div class="staff-culture-agreement">
+                    <p>At Blastrr (blastrr.com), we are building the premier destination for 24/7/365 simulated crypto perpetuals and Straight-to-Funded trading. Because digital asset markets never close and crypto culture evolves at internet speed, our internal culture is engineered to match: fast-moving, remote-first, radically transparent, and deeply rooted in trading and Web3 execution.</p>
+                    <p>We don't operate like a legacy prop firm or a slow-moving financial institution. We operate like a high-conviction trading desk crossed with a Web3 product studio.</p>
+                    <h3>Core Cultural Pillars</h3>
+                    <h4>1. Remote-First, Async-Native, Results-Obsessed</h4>
+                    <p>We don't measure productivity by hours spent staring at a green status dot—we measure it by shipped product, closed creator partnerships, and measurable platform volume.</p>
+                    <ul><li><strong>Global Flexibility:</strong> Our team is distributed across time zones with lightweight synchronous overlap hours so you can work when you are sharpest.</li><li><strong>High Ownership, Zero Red Tape:</strong> Every team member owns their lane end-to-end. If you see a bottleneck in user onboarding or a new growth angle on Crypto Twitter, you have the autonomy to build and execute the fix immediately—without layers of middle management.</li></ul>
+                    <h4>2. Built by Traders &amp; Crypto Natives</h4>
+                    <p>We aren't corporate suits trying to guess what traders want—we live and breathe the markets we serve.</p>
+                    <ul><li><strong>Fluency in the Trenches:</strong> From funding rate mechanics, cross-margin efficiency, and leverage sizing to CT memes and Discord alpha groups, we speak the native language of retail and algorithmic perpetuals traders.</li><li><strong>Community-Driven Iteration:</strong> We stay plugged directly into our traders and influencer partners on X and Discord, turning real-time trader feedback into platform upgrades and custom reward packages in days, not quarters.</li></ul>
+                    <h4>3. Meritocracy &amp; Direct Upside</h4>
+                    <p>Just like Blastrr's Straight-to-Funded model eliminates unnecessary evaluation hurdles and rewards traders strictly on discipline and skill, we believe our team should directly share in the value they generate.</p>
+                    <ul><li><strong>Uncapped Ambition:</strong> Whether you are negotiating bespoke reward packages with top trading creators or engineering low-latency execution infrastructure, high performers are recognized and rewarded directly for their impact.</li><li><strong>Web3-Aligned Perks:</strong> We embrace modern crypto-native compensation, offering stablecoin (USDT) and native ecosystem ($LUN) payout options alongside competitive base salaries and complimentary Blastrr simulated funded accounts.</li></ul>
+                    <h4>4. Radical Transparency &amp; Straightforward Rules</h4>
+                    <p>In both our trading parameters and our internal communication, clarity always wins.</p>
+                    <ul><li><strong>No Hidden Traps:</strong> Just as we give our traders clear, static risk parameters (5% Daily Loss Limit, 10% Max Drawdown, zero multi-step evaluation hoops), we give our team clear KPIs, transparent commission structures, and honest expectations.</li><li><strong>High-Signal Communication:</strong> We favor concise written updates, candid feedback, and rapid experimentation over bloated slide decks and unnecessary status meetings.</li></ul>
+                    <h3>How We Work Day-to-Day</h3>
+                    <ul><li><strong>Speed Over Perfection:</strong> Ship fast, measure real user and creator data, and iterate relentlessly.</li><li><strong>Creator &amp; Trader Empathy:</strong> Every feature, rule, and partnership deal is designed to help traders test their edge with zero personal financial risk.</li><li><strong>Default to Action:</strong> You don't need permission to pitch a bold idea or test a new acquisition channel—bring data, execute, and scale what works.</li></ul>
+                </div>
+                <label class="staff-shift-agreement-accept"><input id="staff-shift-agreement-checkbox" type="checkbox"> I have read and agree to the current Life &amp; Culture at Blastrr agreement for this shift.</label>
+                <button id="staff-shift-agreement-submit" class="btn-wallet" type="button" disabled>Accept &amp; start shift</button>
+                <p id="staff-shift-start-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+            </form>
+        </dialog>
+        <section id="staffActivityView" class="view-panel workspace-view" hidden>
+            <div class="app-page-heading">
+                <div><span class="battlepass-eyebrow">STAFF OVERSIGHT</span><h1>Staff activity</h1></div>
+                <p class="support-note">Review shift time, hourly explanations, and recorded in-app workflow activity. Event records contain action names and outcomes only—not message or note contents.</p>
+            </div>
+            <div class="card">
+                <div class="staff-activity-controls">
+                    <label>Reporting period
+                        <select id="staff-activity-days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+                    </label>
+                    <label>Employee wallet
+                        <select id="staff-activity-employee"><option value="">All employees</option></select>
+                    </label>
+                    <button id="staff-activity-refresh" class="btn-wallet" type="button">Refresh activity</button>
+                    <form id="staff-activity-target-form" class="staff-activity-target-form" hidden>
+                        <label for="staff-activity-target">Hourly active-time target (%)</label>
+                        <input id="staff-activity-target" type="number" min="0" max="100" step="1" value="65" required>
+                        <button class="btn-wallet" type="submit">Save admin target</button>
+                    </form>
+                </div>
+                <p id="staff-activity-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                <div id="staff-activity-shifts" class="support-card-list"><p class="account-chart-empty">Loading staff shifts…</p></div>
+            </div>
+            <div id="staff-review-calendar-card" class="card" hidden>
+                <div class="account-calendar-heading">
+                    <div><h3>Employee daily work calendar</h3><p>Shift activity and the employee's notes/actions for each day.</p></div>
+                    <div class="account-calendar-month-controls">
+                        <button id="staff-review-calendar-previous" class="btn-wallet" type="button" aria-label="Previous month">‹</button>
+                        <strong id="staff-review-calendar-month" class="account-calendar-month"></strong>
+                        <button id="staff-review-calendar-next" class="btn-wallet" type="button" aria-label="Next month">›</button>
+                    </div>
+                </div>
+                <div id="staff-review-calendar-summary" class="staff-shift-metrics"></div>
+                <div id="staff-review-calendar-grid" class="account-calendar-grid"></div>
+                <div id="staff-review-calendar-day" class="staff-work-day-editor"></div>
+            </div>
+            <div class="card">
+                <div class="card-title">Recorded activity stream</div>
+                <p class="support-note">Successful and unsuccessful staff workspace requests are logged with timestamps and response status. Heartbeat polling is excluded. No message bodies, private notes, typed content, or external browsing are recorded.</p>
+                <ol id="staff-activity-events" class="admin-operations-feed"><li class="account-chart-empty">Loading activity stream…</li></ol>
+            </div>
+        </section>
         <section id="tradeView" class="view-panel active">
             <div class="trading-console-shell">
                 <div class="trading-console-toolbar">
@@ -194,6 +312,8 @@
                             <a data-maintenance-page="docs" href="docs.html">Documentation</a>
                             <button id="console-admin-nav-item" type="button" onclick="switchView('adminView')" hidden>Admin control</button>
                             <button id="console-support-nav-item" type="button" onclick="switchView('supportStaffView')" hidden>Support</button>
+                            <button id="console-business-development-nav-item" type="button" onclick="switchView('businessDevelopmentView')" hidden>BD workspace</button>
+                            <button id="console-staff-activity-nav-item" type="button" onclick="switchView('staffActivityView')" hidden>Staff activity</button>
                         </div>
                     </details>
                     <div class="console-market-context">
@@ -821,6 +941,7 @@
                 <button id="profile-referrals-tab" class="admin-section-tab active" role="tab" aria-selected="true" aria-controls="profile-referrals-panel" onclick="switchProfileSection('profile-referrals-panel')">Referrals</button>
                 <button id="profile-promo-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-promo-panel" onclick="switchProfileSection('profile-promo-panel')">Claim free account</button>
                 <button id="profile-creator-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-creator-panel" onclick="switchProfileSection('profile-creator-panel')">Creator application</button>
+                <button id="profile-business-development-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-business-development-panel" onclick="switchProfileSection('profile-business-development-panel')">Creator contact &amp; promos</button>
                 <button id="profile-support-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-support-panel" onclick="switchProfileSection('profile-support-panel')">Support tickets</button>
                 <button id="profile-reviews-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-reviews-panel" onclick="switchProfileSection('profile-reviews-panel')">Share a review</button>
                 <button id="profile-achievements-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-achievements-panel" onclick="switchProfileSection('profile-achievements-panel')">Achievements</button>
@@ -957,6 +1078,31 @@
                     <p id="creator-application-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                 </form>
             </section>
+            </section>
+            <section id="profile-business-development-panel" class="profile-section-panel" role="tabpanel" aria-labelledby="profile-business-development-tab" hidden>
+                <div class="card">
+                    <div class="card-title">Business Development contact</div>
+                    <p class="support-note">Message your assigned creator-relations officer privately. This is separate from customer support tickets.</p>
+                    <div id="creator-bd-messages" class="support-message-list"><p class="account-chart-empty">Connect your wallet to check for a creator contact.</p></div>
+                    <form id="creator-bd-message-form">
+                        <label class="sr-only" for="creator-bd-message-body">Message your Business Development contact</label>
+                        <textarea id="creator-bd-message-body" rows="3" maxlength="5000" placeholder="Write a private message…" required></textarea>
+                        <button class="btn-wallet" type="submit">Send message</button>
+                    </form>
+                    <p id="creator-bd-message-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </div>
+                <div class="card promo-claim-card">
+                    <div class="card-title">Request free promo accounts</div>
+                    <p class="support-note">Approved creators can request single-use account codes for community promotions. Admins review every request.</p>
+                    <form id="creator-promo-request-form" class="admin-search-form">
+                        <div class="form-group"><label for="creator-promo-plan">Account plan</label><select id="creator-promo-plan" required><option value="">Loading plans…</option></select></div>
+                        <div class="form-group"><label for="creator-promo-quantity">Quantity (1–10)</label><input id="creator-promo-quantity" type="number" min="1" max="10" value="1" required></div>
+                        <div class="form-group"><label for="creator-promo-reason">Promotion purpose</label><textarea id="creator-promo-reason" rows="2" minlength="10" maxlength="1000" required placeholder="Describe the planned community promotion."></textarea></div>
+                        <button class="btn-wallet" type="submit">Submit request</button>
+                    </form>
+                    <p id="creator-promo-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                    <div id="creator-promo-requests" class="support-card-list"><p class="account-chart-empty">Loading promo requests…</p></div>
+                </div>
             </section>
             <section id="profile-support-panel" class="profile-section-panel" role="tabpanel" aria-labelledby="profile-support-tab" hidden>
             <div class="card support-card">
@@ -1117,6 +1263,83 @@
             </div>
         </section>
 
+        <section id="businessDevelopmentView" class="view-panel workspace-view" hidden>
+            <div class="app-page-heading">
+                <div><span class="battlepass-eyebrow">BUSINESS DEVELOPMENT WORKSPACE</span><h1>Creator relationships</h1></div>
+                <p class="support-note">Your assigned creator portfolio, confirmed referral sales, private notes, and creator conversations.</p>
+            </div>
+            <div class="bd-workspace-grid">
+                <div class="card bd-presence-card">
+                    <div class="card-title">Work status</div>
+                    <p id="bd-office-status" class="support-note">Loading work status…</p>
+                    <div class="bd-presence-actions">
+                        <button id="bd-break-toggle" class="btn-wallet" type="button">Start break</button>
+                        <form id="bd-office-hours-form" class="bd-office-hours-form">
+                            <label>Start <input id="bd-office-start" type="time" value="09:00" required></label>
+                            <label>End <input id="bd-office-end" type="time" value="17:00" required></label>
+                            <label>Timezone <input id="bd-timezone" type="text" maxlength="100" value="UTC" placeholder="Europe/London" required></label>
+                            <button class="btn-wallet" type="submit">Save hours</button>
+                        </form>
+                    </div>
+                    <p id="bd-presence-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </div>
+                <div class="card bd-activity-card">
+                    <div class="card-title">Recent work activity</div>
+                    <div id="bd-activity-list" class="support-card-list"><p class="account-chart-empty">Loading activity…</p></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-title">Creator invitation link</div>
+                <p class="support-note">Share this link with prospective creators. Their profile signup is attributed to your portfolio; existing assignments cannot be silently transferred.</p>
+                <div class="plans-promo-entry"><input id="bd-invite-link" type="text" readonly aria-label="Your Business Development creator invitation link"><button id="bd-copy-invite-link" class="btn-wallet" type="button">Copy link</button></div>
+                <p id="bd-invite-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+            </div>
+            <div class="bd-workspace-grid bd-portfolio-grid">
+                <div class="card">
+                    <div class="card-title">Assigned creators</div>
+                    <p class="support-note">Referral percentages are read-only here. Only admins can change commission rates.</p>
+                    <div id="bd-creators-list" class="support-card-list"><p class="account-chart-empty">Loading assigned creators…</p></div>
+                </div>
+                <div id="bd-creator-detail" class="card bd-creator-detail">
+                    <div class="card-title">Select a creator</div>
+                    <p class="support-note">Creator community details and referral-network performance will appear here.</p>
+                </div>
+            </div>
+            <div class="bd-workspace-grid">
+                <div class="card">
+                    <div class="card-title">Private creator notes</div>
+                    <p class="support-note">Notes are visible only to you and administrators; creators and other officers cannot see them.</p>
+                    <form id="bd-note-form">
+                        <textarea id="bd-note-body" rows="3" maxlength="2000" placeholder="Record follow-ups, agreed next steps, or campaign context…" required></textarea>
+                        <button class="btn-wallet" type="submit">Add private note</button>
+                    </form>
+                    <div id="bd-notes-list" class="support-card-list"><p class="account-chart-empty">Select a creator to view notes.</p></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">Private creator messages</div>
+                    <p class="support-note">Only the assigned officer, creator, and admins can access this conversation.</p>
+                    <div id="bd-messages-list" class="support-message-list"><p class="account-chart-empty">Select a creator to open the conversation.</p></div>
+                    <form id="bd-message-form">
+                        <textarea id="bd-message-body" rows="3" maxlength="5000" placeholder="Write a message to this creator…" required></textarea>
+                        <button class="btn-wallet" type="submit">Send message</button>
+                    </form>
+                    <p id="bd-message-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-title">Request free promo accounts</div>
+                <p class="support-note">Requests go to the admin team for review. Approved requests return single-use account codes for the selected creator.</p>
+                <form id="bd-promo-request-form" class="admin-search-form">
+                    <div class="form-group"><label for="bd-promo-plan">Account plan</label><select id="bd-promo-plan" required><option value="">Loading plans…</option></select></div>
+                    <div class="form-group"><label for="bd-promo-quantity">Quantity (1–10)</label><input id="bd-promo-quantity" type="number" min="1" max="10" value="1" required></div>
+                    <div class="form-group"><label for="bd-promo-reason">Promotion purpose</label><textarea id="bd-promo-reason" rows="2" minlength="10" maxlength="1000" required placeholder="Who is this for, and how will the accounts support creator outreach?"></textarea></div>
+                    <button class="btn-wallet" type="submit">Submit request</button>
+                </form>
+                <p id="bd-promo-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                <div id="bd-promo-requests" class="support-card-list"><p class="account-chart-empty">Loading promo requests…</p></div>
+            </div>
+        </section>
+
         <!-- 6. ADMIN CONTROL VIEW -->
         <section id="adminView" class="view-panel workspace-view admin-console">
             <div class="app-page-heading">
@@ -1145,7 +1368,8 @@
                 <div class="admin-quick-action-group">
                     <h2>Community &amp; support</h2>
                     <button class="admin-quick-action" type="button" onclick="switchAdminSection('admin-support-inbox-panel')">Support inbox <span>Read and respond to customer requests</span></button>
-                    <a class="admin-quick-action" href="#admin-support-staff-management">Support staff <span>Grant or remove staff access</span></a>
+                    <button class="admin-quick-action" type="button" onclick="switchView('staffActivityView')">Staff activity <span>Review employee shifts and recorded actions</span></button>
+                    <a class="admin-quick-action" href="#admin-support-staff-management">Staff roles <span>Assign built-in and custom workspace access</span></a>
                     <a class="admin-quick-action" href="#admin-review-management">Review moderation <span>Publish or hide reviews</span></a>
                 </div>
             </nav>
@@ -1232,23 +1456,37 @@
                 </div>
             </div>
             <div id="admin-support-staff-management" class="card admin-support-staff-management">
-                <div class="card-title">Support staff access</div>
-                <p class="support-note">Support staff receive a separate workspace limited to Tickets and Reviews. Add or remove access by wallet address.</p>
-                <form id="admin-support-staff-form" class="admin-search-form">
+                <div class="card-title">Staff roles and workspace access</div>
+                <p class="support-note">Assign Support, Business Development, or a custom role. Custom roles can be built from Tickets, Reviews, Business Development, and staff activity review; other platform and admin views remain unavailable.</p>
+                <form id="admin-staff-role-assign-form" class="admin-search-form">
                     <div class="form-group">
-                        <label for="admin-support-staff-wallet">Staff wallet address</label>
-                        <input id="admin-support-staff-wallet" type="text" inputmode="text" maxlength="42" required placeholder="0x...">
+                        <label for="admin-staff-role-wallet">Staff wallet address</label>
+                        <input id="admin-staff-role-wallet" type="text" inputmode="text" maxlength="64" required placeholder="Wallet address">
                     </div>
                     <div class="form-group">
-                        <label for="admin-support-staff-role">Role</label>
-                        <select id="admin-support-staff-role"><option value="SUPPORT">Support</option></select>
+                        <label for="admin-staff-role-select">Role</label>
+                        <select id="admin-staff-role-select" required><option value="">Loading roles…</option></select>
                     </div>
-                    <button class="btn-wallet" type="submit">Add support staff</button>
+                    <button class="btn-wallet" type="submit">Assign role</button>
                 </form>
-                <p id="admin-support-staff-feedback" class="support-feedback" role="status" aria-live="polite"></p>
-                <div id="admin-support-staff-list" class="support-card-list">
-                    <p class="account-chart-empty">Loading support staff...</p>
-                </div>
+                <p id="admin-staff-role-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                <div id="admin-staff-role-assignments" class="support-card-list"><p class="account-chart-empty">Loading staff assignments…</p></div>
+                <div class="card-title">Create or edit a custom role</div>
+                <form id="admin-custom-role-form" class="admin-search-form">
+                    <input id="admin-custom-role-id" type="hidden">
+                    <div class="form-group"><label for="admin-custom-role-name">Role name</label><input id="admin-custom-role-name" type="text" minlength="2" maxlength="40" required placeholder="e.g. Creator Success"></div>
+                    <fieldset class="role-checkbox-grid">
+                        <legend>Workspaces this role can open</legend>
+                        <label><input type="checkbox" name="staff_view_keys" value="support_tickets"> Support tickets</label>
+                        <label><input type="checkbox" name="staff_view_keys" value="support_reviews"> Review moderation</label>
+                        <label><input type="checkbox" name="staff_view_keys" value="business_development"> Business Development</label>
+                        <label><input type="checkbox" name="staff_view_keys" value="staff_activity"> Staff activity review</label>
+                    </fieldset>
+                    <button class="btn-wallet" type="submit">Save custom role</button>
+                    <button id="admin-custom-role-cancel" class="btn-sell" type="button" hidden>Cancel edit</button>
+                </form>
+                <p id="admin-custom-role-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                <div id="admin-custom-role-list" class="support-card-list"><p class="account-chart-empty">Loading custom roles…</p></div>
             </div>
             <div id="admin-review-management" class="card admin-review-management">
                 <div class="card-title">Customer review moderation</div>
@@ -1280,6 +1518,50 @@
                 </div>
             </div>
             <div id="admin-creators-panel" class="admin-section-panel" role="tabpanel" hidden>
+                <div class="card">
+                    <div class="card-title">Business Development staff and creator assignments</div>
+                    <p class="support-note">Assign Business Development or a custom role with the Business Development workspace using Staff roles in Operations. Assign each creator to one officer; only that officer and admins can see their internal notes and conversation.</p>
+                    <div id="admin-bd-staff-list" class="support-card-list"><p class="account-chart-empty">Loading Business Development staff…</p></div>
+                    <form id="admin-bd-assignment-form" class="admin-search-form">
+                        <div class="form-group"><label for="admin-bd-creator">Creator</label><select id="admin-bd-creator" required><option value="">Loading creators…</option></select></div>
+                        <div class="form-group"><label for="admin-bd-officer">Business Development officer</label><select id="admin-bd-officer" required><option value="">Loading officers…</option></select></div>
+                        <button class="btn-wallet" type="submit">Assign creator</button>
+                    </form>
+                    <p id="admin-bd-assignment-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                    <div id="admin-bd-creators-list" class="support-card-list"><p class="account-chart-empty">Loading creator assignments…</p></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">Approved staff work locations</div>
+                    <p class="support-note">Support, BD, and custom staff can sign in only from their approved IP addresses, with a maximum of two locations per staff wallet. Their first successful sign-in enrolls one location; approve any second location here.</p>
+                    <div id="admin-staff-work-ips" class="support-card-list"><p class="account-chart-empty">Loading staff locations…</p></div>
+                    <div id="admin-staff-ip-attempts" class="support-card-list"><p class="account-chart-empty">Loading unapproved sign-in attempts…</p></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">Free promo account requests</div>
+                    <p class="support-note">Review creator and BD requests, then issue one-time codes for the selected account plan.</p>
+                    <div id="admin-bd-promo-requests" class="support-card-list"><p class="account-chart-empty">Loading promo requests…</p></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">Business Development conversations</div>
+                    <p class="support-note">Administrator oversight of private creator conversations. Internal officer notes are available only in the assigned officer workspace and admin controls.</p>
+                    <div class="bd-admin-messages-grid">
+                        <div id="admin-bd-conversation-list" class="support-card-list"><p class="account-chart-empty">Loading conversations…</p></div>
+                        <div>
+                            <div id="admin-bd-messages-list" class="support-message-list"><p class="account-chart-empty">Select a conversation.</p></div>
+                            <form id="admin-bd-message-form">
+                                <textarea id="admin-bd-message-body" rows="3" maxlength="5000" placeholder="Send an administrator message…" required></textarea>
+                                <button class="btn-wallet" type="submit">Send message</button>
+                            </form>
+                            <h3>Private internal notes</h3>
+                            <div id="admin-bd-notes-list" class="support-card-list"><p class="account-chart-empty">Select a creator to view notes.</p></div>
+                            <form id="admin-bd-note-form">
+                                <textarea id="admin-bd-note-body" rows="2" maxlength="2000" placeholder="Add an internal note visible to the assigned officer and admins…" required></textarea>
+                                <button class="btn-wallet" type="submit">Add internal note</button>
+                            </form>
+                        </div>
+                    </div>
+                    <p id="admin-bd-message-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </div>
                 <div class="card">
                     <div class="card-title">General referral commissions</div>
                     <p class="support-note">These default rates apply to users without a user-specific rate. Personal rates below override the general rates for future purchases.</p>
