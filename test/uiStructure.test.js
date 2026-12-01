@@ -199,7 +199,8 @@ test('trading terminal HTML loads its external stylesheet and application script
 });
 
 test('trading terminal keeps market status and chart controls on one line without a redundant title', () => {
-  assert.match(appHtml, /<div class="chart-heading-group">[\s\S]*?id="chart-pair-label"[\s\S]*?class="market-hours-status" aria-label="Crypto markets trade 24\/7\/365"/);
+  assert.match(appHtml, /<div class="chart-heading-group">[\s\S]*?id="chart-pair-label"/);
+  assert.match(appHtml, /<div class="console-market-context">[\s\S]*?class="market-hours-status" aria-label="Crypto markets trade 24\/7\/365"/);
   assert.doesNotMatch(appHtml, /id="chart-title"|Live Market Chart/);
   assert.match(appHtml, /24\/7 TRADING LIVE/);
   assert.match(appHtml, /id="chart-pair-label" class="chart-pair-label"/);
@@ -212,6 +213,28 @@ test('trading terminal keeps market status and chart controls on one line withou
   assert.match(appCss, /#chart-indicator-select\s*\{[^}]*width:\s*148px/);
   assert.match(appCss, /\.market-hours-status\s*\{[^}]*border-radius:\s*999px/);
   assert.doesNotMatch(appHtml, /<aside class="market-hours-status"/);
+});
+
+test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
+  assert.match(appHtml, /class="console-navigation"/);
+  assert.match(appHtml, /switchDashboardSection\('withdrawals'\)/);
+  assert.match(appHtml, /switchDashboardSection\('payments'\)/);
+  assert.match(appHtml, /href="faq\.html"/);
+  assert.match(appHtml, /id="console-admin-nav-item"[^>]*hidden/);
+  assert.match(appHtml, /id="console-support-nav-item"[^>]*hidden/);
+  assert.match(appHtml, /class="console-chart-intervals"[\s\S]*?data-chart-timeframe="5m"/);
+  assert.match(appHtml, /class="chart-display-layout"[\s\S]*?id="chart-drawing-toolbar"[\s\S]*?id="tradingview-widget-container"/);
+  assert.match(appHtml, /id="market-watchlist-list"/);
+  assert.match(appHtml, /data-watchlist-filter="FOREX"/);
+  assert.match(appHtml, /id="order-sell-quote"/);
+  assert.match(appHtml, /id="order-buy-quote"/);
+  assert.match(appHtml, /id="order-size-range"/);
+  assert.match(appHtml, /id="forex-ticket-details"/);
+  assert.match(appJs, /function renderMarketWatchlist\(\)/);
+  assert.match(appJs, /function selectWatchlistMarket\(symbol\)/);
+  assert.match(appJs, /const pipValue = units \* pipSize \* quoteToUsd/);
+  assert.match(appCss, /grid-template-columns: minmax\(0, 1fr\) minmax\(360px, 430px\) minmax\(300px, 420px\)/);
+  assert.match(appCss, /@media \(max-width: 900px\)/);
 });
 
 test('trading terminal refresh keeps market data and order controls visually distinct', () => {

@@ -146,6 +146,7 @@ let connectedWallet = null;
                 let cryptoMarketsData = [];
                 let forexMarketsData = [];
                 let tradingMarketMode = 'CRYPTO';
+                let marketWatchlistFilter = 'ALL';
                 const marketQuotesBySymbol = new Map();
                 let forexChartStats = null;
                 let forexChartStatsSymbol = null;
@@ -237,15 +238,24 @@ let connectedWallet = null;
             const referencePrice = Number(stats?.referencePrice);
             const highPrice = Number(stats?.highPrice);
             const lowPrice = Number(stats?.lowPrice);
+            const priceChangePercent = Number.isFinite(referencePrice) && referencePrice > 0
+                ? ((price / referencePrice) - 1) * 100
+                : undefined;
+            const watchlistQuote = {
+                ...quote,
+                priceChangePercent,
+                highPrice: Number.isFinite(highPrice) && highPrice > 0 ? Math.max(highPrice, price) : price,
+                lowPrice: Number.isFinite(lowPrice) && lowPrice > 0 ? Math.min(lowPrice, price) : price
+            };
+            marketQuotesBySymbol.set(market.symbol, watchlistQuote);
+            updateMarketWatchlistQuote(market, watchlistQuote);
             renderChartMarketStats({
                 bidPrice: quote.bid,
                 askPrice: quote.ask,
                 lastPrice: price,
-                priceChangePercent: Number.isFinite(referencePrice) && referencePrice > 0
-                    ? ((price / referencePrice) - 1) * 100
-                    : undefined,
-                high24h: Number.isFinite(highPrice) && highPrice > 0 ? Math.max(highPrice, price) : price,
-                low24h: Number.isFinite(lowPrice) && lowPrice > 0 ? Math.min(lowPrice, price) : price
+                priceChangePercent,
+                high24h: watchlistQuote.highPrice,
+                low24h: watchlistQuote.lowPrice
             });
         }
 
@@ -450,6 +460,7 @@ let connectedWallet = null;
         }
 
         window.addEventListener('DOMContentLoaded', async () => {
+            document.body.classList.toggle('trading-console-active', document.getElementById('tradeView')?.classList.contains('active'));
             await loadMaintenanceStatus();
             setInterval(loadMaintenanceStatus, 30000);
             updatePaymentAssetOptions();
@@ -497,7 +508,34 @@ let connectedWallet = null;
                 const tab = event.target.closest('[data-performance-account]');
                 if (tab) selectAccountsPerformanceTab(tab.dataset.performanceAccount);
             });
-            document.getElementById('chart-timeframe')?.addEventListener('change', reloadLiveMarketChart);
+            document.getElementById('market-watchlist-list')?.addEventListener('click', event => {
+                const row = event.target.closest('[data-market-symbol]');
+                if (row) selectWatchlistMarket(row.dataset.marketSymbol);
+            });
+            document.querySelector('.market-watchlist-filters')?.addEventListener('click', event => {
+                const button = event.target.closest('[data-watchlist-filter]');
+                if (!button) return;
+                marketWatchlistFilter = button.dataset.watchlistFilter;
+                renderMarketWatchlist();
+            });
+            document.querySelector('.console-navigation-menu')?.addEventListener('click', event => {
+                if (event.target.closest('button, a')) {
+                    document.querySelector('.console-navigation')?.removeAttribute('open');
+                }
+            });
+            document.querySelector('.console-chart-intervals')?.addEventListener('click', event => {
+                const button = event.target.closest('[data-chart-timeframe]');
+                const select = document.getElementById('chart-timeframe');
+                if (!button || !select) return;
+                select.value = button.dataset.chartTimeframe;
+                syncChartTimeframeControls();
+                reloadLiveMarketChart();
+            });
+            document.getElementById('chart-timeframe')?.addEventListener('change', () => {
+                syncChartTimeframeControls();
+                reloadLiveMarketChart();
+            });
+            syncChartTimeframeControls();
             document.getElementById('chart-drawing-toolbar')?.addEventListener('click', event => {
                 const toolButton = event.target.closest('[data-chart-drawing-tool]');
                 if (toolButton) {
@@ -633,17 +671,186 @@ let connectedWallet = null;
                     : marketsData[0]);
             select.value = defaultMarket.symbol;
             document.querySelectorAll('[data-trade-market-mode]').forEach(button => {
-                button.classList.toggle('active', button.dataset.tradeMarketMode === tradingMarketMode);
+                const isActive = button.dataset.tradeMarketMode === tradingMarketMode;
+                button.classList.toggle('active', isActive);
+                button.classList.toggle('is-active', isActive);
             });
             updateForexTicketLabels();
             onSymbolChanged(defaultMarket.symbol);
+            renderMarketWatchlist();
         }
 
         function findConfiguredMarket(symbol) {
             return [...cryptoMarketsData, ...forexMarketsData].find(market => market.symbol === symbol);
         }
 
-        function switchTradingMarketMode(mode) {
+        function formatWatchlistPrice(market, quote) {
+            const price = Number(quote?.price);
+            if (!Number.isFinite(price) || price <= 0) return '—';
+            if (market.asset_class === 'FOREX') {
+                const pipSize = Number(market.pip_size);
+                const precision = Number.isFinite(pipSize) && pipSize > 0
+                    ? Math.min(8, Math.ceil(-Math.log10(pipSize)) + 1)
+                    : 5;
+                return `${price.toLocaleString(undefined, {
+                    minimumFractionDigits: precision,
+                    maximumFractionDigits: precision
+                })} ${market.quote_currency || ''}`.trim();
+            }
+            return price.toLocaleString(undefined, { maximumSignificantDigits: 8 });
+        }
+
+        function formatWatchlistChange(quote) {
+            const change = Number(quote?.priceChangePercent ?? (
+                Number.isFinite(Number(quote?.change24h)) ? Number(quote.change24h) * 100 : NaN
+            ));
+            return Number.isFinite(change) ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '—';
+        }
+
+        function renderMarketWatchlist() {
+            const list = document.getElementById('market-watchlist-list');
+            if (!list) return;
+            const selectedSymbol = document.getElementById('order-symbol')?.value;
+            const markets = [...cryptoMarketsData, ...forexMarketsData].filter(market =>
+                market.enabled !== false && market.symbol && market.pair &&
+                (marketWatchlistFilter === 'ALL' || (market.asset_class || 'CRYPTO') === marketWatchlistFilter)
+            );
+            const groups = new Map();
+            markets.forEach(market => {
+                const group = market.group || 'Markets';
+                if (!groups.has(group)) groups.set(group, []);
+                groups.get(group).push(market);
+            });
+
+            list.replaceChildren();
+            const count = document.getElementById('market-watchlist-count');
+            if (count) count.textContent = String(markets.length);
+            if (markets.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'market-watchlist-empty';
+                empty.textContent = 'No markets in this list.';
+                list.append(empty);
+                return;
+            }
+
+            groups.forEach((groupMarkets, groupName) => {
+                const group = document.createElement('details');
+                group.className = 'market-watchlist-group';
+                group.open = true;
+                const summary = document.createElement('summary');
+                const title = document.createElement('span');
+                title.textContent = groupName;
+                const groupCount = document.createElement('small');
+                groupCount.textContent = String(groupMarkets.length);
+                summary.append(title, groupCount);
+                group.append(summary);
+                groupMarkets.forEach(market => {
+                    const row = document.createElement('button');
+                    row.type = 'button';
+                    row.className = 'market-watchlist-row';
+                    row.dataset.marketSymbol = market.symbol;
+                    row.setAttribute('aria-pressed', String(market.symbol === selectedSymbol));
+                    row.classList.toggle('is-selected', market.symbol === selectedSymbol);
+                    const identity = document.createElement('span');
+                    identity.className = 'market-watchlist-identity';
+                    const icon = document.createElement('span');
+                    icon.className = `market-watchlist-icon${market.asset_class === 'FOREX' ? ' is-forex' : ''}`;
+                    icon.textContent = market.asset_class === 'FOREX'
+                        ? market.pair.slice(0, 2)
+                        : market.pair.slice(0, 1);
+                    const name = document.createElement('span');
+                    name.className = 'market-watchlist-name';
+                    const symbol = document.createElement('strong');
+                    symbol.textContent = market.pair;
+                    const type = document.createElement('small');
+                    type.textContent = market.asset_class === 'FOREX' ? 'FOREX' : market.type || 'CRYPTO';
+                    name.append(symbol, type);
+                    identity.append(icon, name);
+
+                    const quote = marketQuotesBySymbol.get(market.symbol);
+                    const values = document.createElement('span');
+                    values.className = 'market-watchlist-values';
+                    const price = document.createElement('strong');
+                    price.className = 'market-watchlist-price';
+                    price.textContent = formatWatchlistPrice(market, quote);
+                    const change = document.createElement('small');
+                    change.className = 'market-watchlist-change';
+                    const changeValue = Number(quote?.priceChangePercent ?? (
+                        Number.isFinite(Number(quote?.change24h)) ? Number(quote.change24h) * 100 : NaN
+                    ));
+                    change.textContent = formatWatchlistChange(quote);
+                    change.classList.toggle('is-positive', Number.isFinite(changeValue) && changeValue > 0);
+                    change.classList.toggle('is-negative', Number.isFinite(changeValue) && changeValue < 0);
+                    values.append(price, change);
+                    row.append(identity, values);
+                    group.append(row);
+                });
+                list.append(group);
+            });
+
+            document.querySelectorAll('[data-watchlist-filter]').forEach(button => {
+                const selected = button.dataset.watchlistFilter === marketWatchlistFilter;
+                button.classList.toggle('is-active', selected);
+                button.setAttribute('aria-pressed', String(selected));
+            });
+        }
+
+        function updateMarketWatchlistQuote(market, quote) {
+            const row = Array.from(document.querySelectorAll('.market-watchlist-row'))
+                .find(item => item.dataset.marketSymbol === market.symbol);
+            if (!row) return;
+            const price = row.querySelector('.market-watchlist-price');
+            const change = row.querySelector('.market-watchlist-change');
+            if (price) price.textContent = formatWatchlistPrice(market, quote);
+            if (change) {
+                const changeValue = Number(quote?.priceChangePercent ?? (
+                    Number.isFinite(Number(quote?.change24h)) ? Number(quote.change24h) * 100 : NaN
+                ));
+                change.textContent = formatWatchlistChange(quote);
+                change.classList.toggle('is-positive', Number.isFinite(changeValue) && changeValue > 0);
+                change.classList.toggle('is-negative', Number.isFinite(changeValue) && changeValue < 0);
+            }
+        }
+
+        function updateOrderQuoteDisplay(market, quote) {
+            const bid = Number(quote?.bidPr ?? quote?.bidPrice ?? quote?.bid);
+            const ask = Number(quote?.askPr ?? quote?.askPrice ?? quote?.ask);
+            const last = Number(quote?.price);
+            const sell = document.getElementById('order-sell-quote');
+            const buy = document.getElementById('order-buy-quote');
+            const spread = document.getElementById('order-quote-spread');
+            const format = value => formatWatchlistPrice(market, { price: value });
+            if (sell) sell.textContent = format(Number.isFinite(bid) && bid > 0 ? bid : last);
+            if (buy) buy.textContent = format(Number.isFinite(ask) && ask > 0 ? ask : last);
+            if (!spread) return;
+            if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) {
+                const spreadSize = ask - bid;
+                const pipSize = Number(market.pip_size);
+                spread.textContent = market.asset_class === 'FOREX' && Number.isFinite(pipSize) && pipSize > 0
+                    ? `Spread ${(spreadSize / pipSize).toFixed(1)} pips`
+                    : `Spread ${spreadSize.toLocaleString(undefined, { maximumSignificantDigits: 5 })}`;
+            } else {
+                spread.textContent = 'Spread —';
+            }
+        }
+
+        function selectWatchlistMarket(symbol) {
+            const market = findConfiguredMarket(symbol);
+            const select = document.getElementById('order-symbol');
+            if (!market || !select) return;
+            const mode = market.asset_class === 'FOREX' ? 'FOREX' : 'CRYPTO';
+            if (mode !== tradingMarketMode) {
+                switchTradingMarketMode(mode, symbol);
+                return;
+            }
+            if (select.value !== symbol) {
+                select.value = symbol;
+                onSymbolChanged(symbol);
+            }
+            renderMarketWatchlist();
+        }
+
+        function switchTradingMarketMode(mode, preferredSymbol = null) {
             if (!dashboardAuthenticated || !walletSessionToken ||
                 walletSessionOwner !== getConnectedWalletOwnerKey() ||
                 walletSessionExpiresAt <= Date.now()) {
@@ -651,10 +858,11 @@ let connectedWallet = null;
                 return;
             }
             if (mode === tradingMarketMode) {
+                if (preferredSymbol) selectWatchlistMarket(preferredSymbol);
                 switchView('tradeView');
                 return;
             }
-            renderTradeMarkets(mode);
+            renderTradeMarkets(mode, preferredSymbol);
             switchView('tradeView');
         }
 
@@ -1504,6 +1712,15 @@ let connectedWallet = null;
             if (option) initLiveMarketChart(option.dataset.pair, option.dataset.source);
         }
 
+        function syncChartTimeframeControls() {
+            const timeframe = document.getElementById('chart-timeframe')?.value || '5m';
+            document.querySelectorAll('[data-chart-timeframe]').forEach(button => {
+                const isSelected = button.dataset.chartTimeframe === timeframe;
+                button.classList.toggle('is-active', isSelected);
+                button.setAttribute('aria-pressed', String(isSelected));
+            });
+        }
+
         function renderChartTradeOverlays(trades) {
             if (!liveMarketCandleSeries) return;
             liveMarketTradeLines.forEach(line => liveMarketCandleSeries.removePriceLine(line));
@@ -1567,7 +1784,12 @@ let connectedWallet = null;
             if (!select) return;
             const opt = select.querySelector(`option[value="${tvSymbol}"]`);
             if (!opt) return;
+            const market = findConfiguredMarket(tvSymbol);
+            const currentMarketLabel = document.getElementById('console-selected-market');
+            if (currentMarketLabel) currentMarketLabel.textContent = market?.pair || opt.textContent;
             updateForexTicketLabels();
+            renderMarketWatchlist();
+            if (market) updateOrderQuoteDisplay(market, marketQuotesBySymbol.get(market.symbol));
             resetChartMarketStats(opt.textContent);
             initLiveMarketChart(opt.dataset.pair, opt.dataset.source);
             startPricePolling(opt.dataset.pair, opt.dataset.type, opt.dataset.source);
@@ -1921,6 +2143,7 @@ let connectedWallet = null;
                 publishTime
             };
             marketQuotesBySymbol.set(market.symbol, quote);
+            updateMarketWatchlistQuote(market, quote);
 
             const tickerItems = marketTickerItems.get(market.pair);
             if (tickerItems && Number.isFinite(Number(update.priceChangePercent))) {
@@ -1944,6 +2167,7 @@ let connectedWallet = null;
                 updateDisplayedOpenTradePnls(currentLivePrice);
                 return;
             }
+            updateOrderQuoteDisplay(market, quote);
             const status = document.getElementById('market-hours-status');
             if (status && market.asset_class === 'FOREX') {
                 status.lastChild.textContent = Date.now() - publishTime > 30000
@@ -2073,6 +2297,7 @@ let connectedWallet = null;
             const sizeLabel = document.getElementById('order-size-label');
             const sizeInput = document.getElementById('order-size-usd');
             const shortcuts = document.getElementById('order-size-shortcuts');
+            const forexDetails = document.getElementById('forex-ticket-details');
             const marketHours = document.getElementById('market-hours-status');
             const selectedMarket = marketsData.find(market => market.symbol === document.getElementById('order-symbol')?.value);
             if (sizeLabel) sizeLabel.textContent = isForex ? 'Base position size (lots at 1x)' : 'Collateral Margin ($ USD)';
@@ -2082,6 +2307,7 @@ let connectedWallet = null;
                 sizeInput.placeholder = isForex ? '0.10' : '500';
             }
             if (shortcuts) shortcuts.hidden = isForex;
+            if (forexDetails) forexDetails.hidden = !isForex;
             if (marketHours) {
                 marketHours.setAttribute('aria-label', isForex ? 'Forex majors trade 24 hours a day, five days a week' : 'Crypto markets trade 24/7/365');
                 marketHours.title = isForex
@@ -2171,6 +2397,19 @@ let connectedWallet = null;
                 notional = Number.isFinite(quoteToUsd) ? units * priceInputVal * quoteToUsd : 0;
                 marginInput = notional / leverage;
             }
+            const sizeRange = document.getElementById('order-size-range');
+            const accountBalance = activeAccount ? Math.max(0, Number(activeAccount.current_balance) || 0) : 0;
+            const forexConversionReady = !isForex || (
+                selectedMarket &&
+                priceInputVal > 0 &&
+                Number.isFinite(getClientForexQuoteToUsdRate(selectedMarket.quote_currency))
+            );
+            if (sizeRange) {
+                sizeRange.disabled = !activeAccount || accountBalance <= 0 || !forexConversionReady;
+                sizeRange.value = accountBalance > 0
+                    ? String(Math.round(Math.min(100, Math.max(0, marginInput / accountBalance * 100))))
+                    : '0';
+            }
 
             const notionalLabel = document.getElementById('notional-exposure-label');
             if (notionalLabel) notionalLabel.innerText = `$${notional.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -2181,6 +2420,27 @@ let connectedWallet = null;
                 marginLabel.innerText = isForex
                     ? `${forexLots.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} lots at ${leverage}x · ${marginText}`
                     : marginText;
+            }
+            const forexDetails = document.getElementById('forex-ticket-details');
+            const unitsLabel = document.getElementById('forex-position-units');
+            const pipValueLabel = document.getElementById('forex-pip-value');
+            if (forexDetails) forexDetails.hidden = !isForex;
+            if (isForex && selectedMarket) {
+                const units = sizeInput * leverage * Number(selectedMarket.lot_units);
+                const pipSize = Number(selectedMarket.pip_size);
+                const quoteToUsd = getClientForexQuoteToUsdRate(selectedMarket.quote_currency);
+                const pipValue = units * pipSize * quoteToUsd;
+                if (unitsLabel) {
+                    unitsLabel.textContent = `${units.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${selectedMarket.base_currency || 'units'}`;
+                }
+                if (pipValueLabel) {
+                    pipValueLabel.textContent = Number.isFinite(pipValue) && pipValue >= 0
+                        ? `$${pipValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / pip`
+                        : 'Waiting for FX conversion';
+                }
+            } else {
+                if (unitsLabel) unitsLabel.textContent = '—';
+                if (pipValueLabel) pipValueLabel.textContent = '—';
             }
 
             const liqLabel = document.getElementById('liquidation-price-label');
@@ -2193,6 +2453,33 @@ let connectedWallet = null;
                 }
             }
             updateAvailableBalanceLabel(marginInput);
+        }
+
+        function setOrderSizeFromMarginPercent(value) {
+            const percent = Number(value);
+            if (!Number.isFinite(percent) || percent < 0 || percent > 100 || !activeAccount) return;
+            const input = document.getElementById('order-size-usd');
+            if (!input) return;
+            if (percent === 0) {
+                input.value = '';
+                calculateMetrics();
+                return;
+            }
+            const balance = Math.max(0, Number(activeAccount.current_balance) || 0);
+            const selectedMarket = marketsData.find(market => market.symbol === document.getElementById('order-symbol')?.value);
+            let size = balance * percent / 100;
+            if (selectedMarket?.asset_class === 'FOREX') {
+                const price = parseFloat(document.getElementById('order-price')?.value) || currentLivePrice;
+                const quoteToUsd = getClientForexQuoteToUsdRate(selectedMarket.quote_currency);
+                const marginPerLot = Number(selectedMarket.lot_units) * price * quoteToUsd;
+                if (!Number.isFinite(marginPerLot) || marginPerLot <= 0) {
+                    setTradeFeedback('Waiting for live Forex prices and conversion rates before sizing by margin.');
+                    return;
+                }
+                size /= marginPerLot;
+            }
+            input.value = size.toFixed(2);
+            calculateMetrics();
         }
 
         function switchView(viewId) {
@@ -2210,17 +2497,20 @@ let connectedWallet = null;
                 viewId = 'maintenanceView';
             }
             document.querySelectorAll('.view-panel').forEach(panel => panel.classList.remove('active'));
-            document.querySelectorAll('.nav-tab').forEach(tab => tab.classList.remove('active'));
+            document.querySelectorAll('.nav-tab, .console-navigation-menu button').forEach(tab => tab.classList.remove('active'));
             
             const targetPanel = document.getElementById(viewId);
             if (targetPanel) targetPanel.classList.add('active');
+            document.body.classList.toggle('trading-console-active', viewId === 'tradeView');
 
-            const activeTab = Array.from(document.querySelectorAll('#nav-menu .nav-tab')).find(t => t.getAttribute('onclick')?.includes(requestedViewId));
-            if (activeTab) activeTab.classList.add('active');
-            const dashboardTab = Array.from(document.querySelectorAll('#nav-menu [data-dashboard-view]')).find(tab => tab.dataset.dashboardView === requestedViewId);
-            if (dashboardTab) dashboardTab.classList.add('active');
+            document.querySelectorAll('#nav-menu .nav-tab, .console-navigation-menu button').forEach(tab => {
+                if (tab.getAttribute('onclick')?.includes(requestedViewId)) tab.classList.add('active');
+            });
+            document.querySelectorAll('#nav-menu [data-dashboard-view], .console-navigation-menu [data-dashboard-view]').forEach(tab => {
+                if (tab.dataset.dashboardView === requestedViewId) tab.classList.add('active');
+            });
             if (requestedViewId === 'tradeView') {
-                document.querySelector(`[data-trade-market-mode="${tradingMarketMode}"]`)?.classList.add('active');
+                document.querySelectorAll(`[data-trade-market-mode="${tradingMarketMode}"]`).forEach(tab => tab.classList.add('active'));
             }
             document.querySelectorAll('#nav-menu .nav-dropdown').forEach(dropdown => {
                 dropdown.classList.toggle('has-active', Boolean(dropdown.querySelector('.nav-tab.active')));
@@ -2322,6 +2612,10 @@ let connectedWallet = null;
             if (supportView) supportView.hidden = !enabled;
             const adminNav = document.getElementById('admin-nav-item');
             if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
+            const consoleAdminNav = document.getElementById('console-admin-nav-item');
+            const consoleSupportNav = document.getElementById('console-support-nav-item');
+            if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
+            if (consoleSupportNav) consoleSupportNav.hidden = !enabled;
         }
 
         function switchSupportStaffSection(section) {
@@ -3963,6 +4257,7 @@ let connectedWallet = null;
         function resetDashboardToTradeView() {
             document.querySelectorAll('.view-panel').forEach(panel => panel.classList.remove('active'));
             document.getElementById('tradeView')?.classList.add('active');
+            document.body.classList.add('trading-console-active');
             document.querySelectorAll('#nav-menu .nav-tab').forEach(tab => {
                 tab.classList.toggle('active', tab.dataset.tradeMarketMode === tradingMarketMode);
             });
@@ -4443,6 +4738,10 @@ let connectedWallet = null;
                 if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
                 const supportNav = document.getElementById('support-nav-item');
                 if (supportNav) supportNav.hidden = !currentWalletIsSupport;
+                const consoleAdminNav = document.getElementById('console-admin-nav-item');
+                const consoleSupportNav = document.getElementById('console-support-nav-item');
+                if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
+                if (consoleSupportNav) consoleSupportNav.hidden = !currentWalletIsSupport;
                 updateMaintenanceNavigation();
                 const activeView = document.querySelector('.view-panel.active')?.id;
                 const pageId = maintenanceViewPages[activeView];
@@ -4456,6 +4755,10 @@ let connectedWallet = null;
                 if (adminNav) adminNav.style.display = 'none';
                 const supportNav = document.getElementById('support-nav-item');
                 if (supportNav) supportNav.hidden = true;
+                const consoleAdminNav = document.getElementById('console-admin-nav-item');
+                const consoleSupportNav = document.getElementById('console-support-nav-item');
+                if (consoleAdminNav) consoleAdminNav.hidden = true;
+                if (consoleSupportNav) consoleSupportNav.hidden = true;
                 return { isAdmin: false, isSupportStaff: false };
             }
         }
@@ -4529,7 +4832,7 @@ let connectedWallet = null;
             if (!destination) return;
             switchView(destination.view);
             if (destination.accountSection) switchAccountsSection(destination.accountSection);
-            document.querySelectorAll('#nav-menu [data-dashboard-section]').forEach(tab => {
+            document.querySelectorAll('#nav-menu [data-dashboard-section], .console-navigation-menu [data-dashboard-section]').forEach(tab => {
                 tab.classList.toggle('active', tab.dataset.dashboardSection === section);
             });
         }
