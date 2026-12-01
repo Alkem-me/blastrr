@@ -755,7 +755,6 @@
         .chart-controls > * { flex: 0 0 auto; }
         .chart-control-select, .chart-indicator-add { min-height: 26px; padding: 3px 7px; border: 1px solid rgba(180, 190, 200, 0.16); border-radius: 6px; background: #0a0c0e; color: #cbd5e1; font: inherit; font-size: 10px; }
         .chart-control-select { cursor: pointer; }
-        #chart-timeframe { width: 62px; }
         #chart-indicator-select { width: 148px; }
         .chart-indicator-add { cursor: pointer; color: #ddd6fe; }
         .chart-refresh-button { min-height: 26px; padding: 4px 8px !important; font-size: 10px !important; white-space: nowrap; }
@@ -2630,7 +2629,25 @@
         }
         .console-market-context .market-hours-status { padding: 4px 8px; font-size: 9px; }
         .console-market-context .market-hours-status-dot { width: 6px; height: 6px; }
-        .console-toolbar-actions { display: flex; align-items: center; gap: 10px; }
+        .console-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+        .console-market-watchlist-toggle {
+            display: inline-flex;
+            min-height: 35px;
+            align-items: center;
+            justify-content: center;
+            padding: 6px 10px;
+            border: 1px solid rgba(180, 190, 200, 0.16);
+            border-radius: 8px;
+            background: #101114;
+            color: #d3d4d8;
+            font: inherit;
+            font-size: 10px;
+            font-weight: 700;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+        .console-market-watchlist-toggle:hover { border-color: rgba(167, 139, 250, 0.42); color: #eee8ff; }
+        .console-market-watchlist-toggle:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 2px; }
         .console-market-modes {
             display: inline-flex;
             gap: 3px;
@@ -2678,6 +2695,11 @@
             align-items: start;
             padding: 8px;
         }
+        #tradeView.market-watchlist-collapsed .trade-grid {
+            grid-template-columns: minmax(0, 1fr) minmax(360px, 430px);
+            grid-template-areas: "chart ticket";
+        }
+        #tradeView.market-watchlist-collapsed .market-watchlist { display: none; }
         #tradeView .trade-chart-column { grid-area: chart; min-width: 0; }
         #tradeView .trade-grid > div:nth-child(2) { grid-area: ticket; min-width: 0; }
         #tradeView .market-watchlist { grid-area: markets; min-width: 0; }
@@ -2913,7 +2935,27 @@
             font-size: 8px;
             font-weight: 650;
         }
-        .market-watchlist-list { min-height: 80px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+        .market-watchlist-list {
+            flex: 1 1 auto;
+            min-height: 80px;
+            overflow-x: hidden;
+            overflow-y: auto;
+            padding-inline-end: 12px;
+            overscroll-behavior: contain;
+            scrollbar-gutter: stable;
+            scrollbar-width: auto;
+        }
+        .market-watchlist-list::-webkit-scrollbar { width: 10px; }
+        .market-watchlist-list::-webkit-scrollbar-track {
+            border-left: 1px solid rgba(180, 190, 200, 0.08);
+            border-radius: 8px;
+            background: #0b0c0f;
+        }
+        .market-watchlist-list::-webkit-scrollbar-thumb {
+            border: 2px solid #0b0c0f;
+            border-radius: 8px;
+            background: #41434b;
+        }
         .market-watchlist-group { border-top: 1px solid rgba(180, 190, 200, 0.09); }
         .market-watchlist-group > summary {
             position: sticky;
@@ -2981,32 +3023,44 @@
         .market-watchlist-change.is-positive { color: #65d8ae; }
         .market-watchlist-change.is-negative { color: #ef8191; }
         .market-watchlist-empty { margin: 0; padding: 16px 8px; color: #8a8e97; font-size: 11px; text-align: center; }
-        .console-chart-intervals {
-            display: flex;
+        .console-chart-timeframe {
+            display: inline-flex;
             align-items: center;
-            gap: 2px;
-            padding: 3px;
+            gap: 7px;
+            min-height: 35px;
+            padding: 0 10px;
             border-left: 1px solid rgba(180, 190, 200, 0.12);
             border-right: 1px solid rgba(180, 190, 200, 0.12);
+            color: #858992;
+            font-size: 9px;
+            font-weight: 700;
         }
-        .console-chart-intervals button {
-            min-width: 32px;
-            min-height: 31px;
-            padding: 5px 6px;
-            border: 0;
+        .console-chart-timeframe select {
+            width: 82px;
+            min-height: 29px;
+            padding: 4px 22px 4px 7px;
+            border: 1px solid rgba(180, 190, 200, 0.18);
             border-radius: 6px;
-            background: transparent;
-            color: #a6a8af;
+            background: #101114;
+            background-image:
+                linear-gradient(45deg, transparent 50%, #a6a8af 50%),
+                linear-gradient(135deg, #a6a8af 50%, transparent 50%);
+            background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%;
+            background-repeat: no-repeat;
+            background-size: 4px 4px;
+            color: #e4e4e7;
+            color-scheme: dark;
             font: inherit;
-            font-size: 11px;
+            font-size: 10px;
             cursor: pointer;
+            appearance: none;
+            -webkit-appearance: none;
         }
-        .console-chart-intervals button.is-active {
-            background: #292a2e;
-            color: #fff;
-            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+        .console-chart-timeframe select:focus-visible {
+            outline: 2px solid #c4b5fd;
+            outline-offset: 2px;
         }
-        .console-chart-intervals button:focus-visible { outline: 2px solid #c4b5fd; outline-offset: 1px; }
+        .console-chart-timeframe select option { background: #101114; color: #e4e4e7; }
         .chart-display-layout {
             display: grid;
             grid-template-columns: 36px minmax(0, 1fr);
@@ -3095,12 +3149,20 @@
                 grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
                 grid-template-areas: "chart ticket" "chart markets";
             }
+            #tradeView.market-watchlist-collapsed .trade-grid {
+                grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
+                grid-template-areas: "chart ticket";
+            }
             .market-watchlist { position: static; max-height: 460px; }
         }
         @media (max-width: 900px) {
             #tradeView .trade-grid {
                 grid-template-columns: minmax(0, 1fr);
                 grid-template-areas: "chart" "ticket" "markets";
+            }
+            #tradeView.market-watchlist-collapsed .trade-grid {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-areas: "chart" "ticket";
             }
             #tradeView .order-card { max-height: none; overflow: visible; }
             #tradeView .order-actions { grid-template-columns: minmax(0, 1fr); }
@@ -3117,7 +3179,12 @@
             .console-market-context > strong { font-size: 11px; }
             .console-market-context .market-hours-status { display: none; }
             .console-toolbar-actions { order: 2; margin-left: auto; }
-            .console-chart-intervals { order: 3; flex: 1 1 100%; justify-content: center; border: 0; border-top: 1px solid rgba(180, 190, 200, 0.1); }
+            .console-toolbar-actions { flex-wrap: nowrap; gap: 5px; }
+            .console-market-watchlist-toggle { padding-right: 7px; padding-left: 7px; }
+            .console-market-modes button { padding-right: 8px; padding-left: 8px; }
+            .console-chart-timeframe { min-height: 31px; gap: 3px; padding: 0; border: 0; }
+            .console-chart-timeframe > span { display: inline; font-size: 8px; }
+            .console-chart-timeframe select { width: 72px; min-height: 31px; padding-right: 20px; padding-left: 6px; }
             .console-simulated-badge { display: none; }
             #tradeView .trade-grid { gap: 5px; padding: 5px; }
             #tradeView .card { padding: 10px; border-radius: 8px; }
