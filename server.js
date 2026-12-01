@@ -27,7 +27,15 @@ const {
   getTradeMargin
 } = require('./riskRules');
 const { getProtectedPayoutBalance, getAvailableGrossWithdrawal, splitWithdrawal } = require('./payoutRules');
-const { getTriggeredExitPrice, resolveStopTargetPrices } = require('./tradeRules');
+const {
+  calculateCryptoMargin,
+  calculateFifoNettingSettlement,
+  getTriggeredExitPrice,
+  mergeTradeUpdateValues,
+  planFifoNetting,
+  resolveStopTargetPrices,
+  summarizeOpenPositions
+} = require('./tradeRules');
 const { isLimitOrderTriggered } = require('./limitOrderRules');
 const { calculateTradePerformance } = require('./performanceRules');
 const { MarketDataService } = require('./marketDataService');
@@ -609,15 +617,20 @@ function loadAccountWithLiveRisk(accountId, callback) {
               account.risk_balance = getLiveRiskBalance(account, allTrades, pricesBySymbol, quoteRatesBySymbol);
               account.open_trades = [...openTrades, ...pendingOrders].map(trade => {
                 const currentPrice = pricesBySymbol.get(trade.symbol);
-                const livePnl = trade.status === 'PENDING'
+                const unrealizedPnl = trade.status === 'PENDING'
                   ? 0
                   : calculateUnrealizedPnl(trade, currentPrice, quoteRatesBySymbol.get(trade.symbol) ?? 1);
                 return {
                   ...trade,
                   current_price: currentPrice,
-                  live_pnl: livePnl
+                  unrealized_pnl: unrealizedPnl,
+                  live_pnl: Number(trade.pnl || 0) + unrealizedPnl
                 };
               });
+              account.open_positions = summarizeOpenPositions(account.open_trades).map(position => ({
+                ...position,
+                current_price: pricesBySymbol.get(position.symbol)
+              }));
               callback(null, account);
             })
             .catch(callback);
@@ -988,7 +1001,9 @@ function settleBreachWithinTransaction(account, breach, callback) {
     const tradePnl = isPending ? 0 : Number(trade.live_pnl);
     const returnedMargin = getTradeMargin(trade) + tradePnl;
     db.run(
-      `UPDATE trades SET status = 'CLOSED', pnl = ?, closed_at = CURRENT_TIMESTAMP
+      `UPDATE trades SET status = 'CLOSED', pnl = COALESCE(pnl, 0) + ?, closed_at = CURRENT_TIMESTAMP,
+       close_reason = 'RISK',
+       remaining_units = 0, remaining_size_usd = 0
        WHERE id = ? AND status = ?`,
       [tradePnl, trade.id, trade.status],
       function(updateErr) {
@@ -1208,9 +1223,10 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
           const cancel = reason => {
             console.warn(`Canceling pending limit order ${trade.id}: ${reason}`);
             db.run(
-              `UPDATE trades SET status = 'CLOSED', pnl = 0, closed_at = CURRENT_TIMESTAMP
+              `UPDATE trades SET status = 'CLOSED', pnl = 0, cancel_reason = ?, closed_at = CURRENT_TIMESTAMP,
+               close_reason = 'CANCELLED', remaining_units = 0, remaining_size_usd = 0
                WHERE id = ? AND status = 'PENDING'`,
-              [trade.id],
+              [reason, trade.id],
               function(cancelErr) {
                 if (cancelErr) return rollback(cancelErr);
                 if (this.changes !== 1) return db.run('COMMIT', callback);
@@ -1220,7 +1236,16 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
                   [reservedMargin, trade.account_id],
                   refundErr => {
                     if (refundErr) return rollback(refundErr);
-                    db.run('COMMIT', callback);
+                    if (!trade.copy_action_id) return db.run('COMMIT', callback);
+                    db.run(
+                      `UPDATE trade_copy_actions SET status = 'FAILED', error = ?, updated_at = CURRENT_TIMESTAMP
+                       WHERE id = ? AND status IN ('PENDING', 'SUCCEEDED')`,
+                      [`Follower limit order was cancelled: ${reason}`, trade.copy_action_id],
+                      actionErr => {
+                        if (actionErr) return rollback(actionErr);
+                        db.run('COMMIT', callback);
+                      }
+                    );
                   }
                 );
               }
@@ -1252,21 +1277,42 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
               );
               margin = forexSize.marginUsd;
               units = forexSize.units;
+            } else {
+              margin = calculateCryptoMargin(units, executionPrice, leverage);
             }
-            resolveStopTargetPrices({
-              executionPrice,
-              units,
-              side: trade.side,
-              mode: 'price',
-              sl: trade.sl,
-              tp: trade.tp
-            });
           } catch (fillError) {
-            return cancel(`the market price moved past the order's protective levels (${fillError.message})`);
+            return cancel(`the filled position size could not be calculated (${fillError.message})`);
           }
           if (!Number.isFinite(margin) || margin <= 0 ||
               !Number.isFinite(units) || units <= 0) {
             return cancel('the filled position size is invalid');
+          }
+
+          let levels = { sl: trade.sl, tp: trade.tp };
+          if (trade.sl_tp_mode === 'amount') {
+            try {
+              levels = market.asset_class === 'FOREX'
+                ? resolveForexStopTargetPrices({
+                    executionPrice,
+                    units,
+                    quoteToUsdRate,
+                    pipSize: market.pip_size,
+                    side: trade.side,
+                    mode: 'amount',
+                    slAmount: trade.sl_amount,
+                    tpAmount: trade.tp_amount
+                  })
+                : resolveStopTargetPrices({
+                    executionPrice,
+                    units,
+                    side: trade.side,
+                    mode: 'amount',
+                    slAmount: trade.sl_amount,
+                    tpAmount: trade.tp_amount
+                  });
+            } catch (fillError) {
+              return cancel(`the dollar SL/TP could not be recalculated at the fill price (${fillError.message})`);
+            }
           }
 
           const marginDelta = margin - reservedMargin;
@@ -1279,15 +1325,19 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
             [marginDelta, trade.account_id, Math.max(0, marginDelta), trade.account_id],
             function(balanceErr) {
               if (balanceErr) return rollback(balanceErr);
-              if (this.changes !== 1) return cancel('the account cannot cover the required margin at the trigger price');
+              if (this.changes !== 1) return cancel('the account cannot cover the required margin at the fill price');
               db.run(
-                `UPDATE trades SET status = 'OPEN', entry_price = ?, size_usd = ?, units = ?
+                `UPDATE trades SET status = 'OPEN', entry_price = ?, size_usd = ?, units = ?, sl = ?, tp = ?,
+                 remaining_units = ?, remaining_size_usd = ?
                  WHERE id = ? AND status = 'PENDING'`,
-                [executionPrice, margin, units, trade.id],
+                [executionPrice, margin, units, levels.sl, levels.tp, units, margin, trade.id],
                 function(fillErr) {
                   if (fillErr) return rollback(fillErr);
                   if (this.changes !== 1) return rollback(new Error('Pending order changed before activation.'));
-                  db.run('COMMIT', callback);
+                  applyFifoNettingWithinTransaction(trade.id, quoteToUsdRate, true, (netErr) => {
+                    if (netErr) return rollback(netErr);
+                    db.run('COMMIT', callback);
+                  });
                 }
               );
             }
@@ -7288,6 +7338,124 @@ app.delete('/api/trade-copy/groups/:groupId', sensitiveLimiter, requireWalletSes
   );
 });
 
+function applyFifoNettingWithinTransaction(tradeId, quoteToUsdRate, incomingMarginReserved, callback) {
+  db.get(
+    `SELECT * FROM trades WHERE id = ? AND status = 'OPEN'`,
+    [tradeId],
+    (tradeErr, incomingTrade) => {
+      if (tradeErr) return callback(tradeErr);
+      if (!incomingTrade) return callback(new Error('Opened trade is unavailable for position netting.'));
+      db.all(
+        `SELECT * FROM trades
+         WHERE account_id = ? AND symbol = ? AND side = ? AND status = 'OPEN' AND id != ?
+         ORDER BY created_at, id`,
+        [incomingTrade.account_id, incomingTrade.symbol, incomingTrade.side === 'BUY' ? 'SELL' : 'BUY', tradeId],
+        (fillsErr, opposingFills) => {
+          if (fillsErr) return callback(fillsErr);
+          let settlement;
+          try {
+            settlement = calculateFifoNettingSettlement({
+              incomingUnits: incomingTrade.remaining_units ?? incomingTrade.units,
+              incomingMargin: incomingTrade.remaining_size_usd ?? incomingTrade.size_usd,
+              opposingFills,
+              executionPrice: incomingTrade.entry_price,
+              calculatePnl: (fill, price) => calculateUnrealizedPnl(fill, price, quoteToUsdRate)
+            });
+          } catch (settlementErr) {
+            return callback(settlementErr);
+          }
+          if (settlement.matched_units <= 0) {
+            return callback(null, {
+              matched_units: 0,
+              remaining_units: settlement.remaining_units,
+              status: 'OPEN',
+              allocations: []
+            });
+          }
+
+          let balanceDelta = 0;
+          let realizedPnl = 0;
+          const allocationDetails = [];
+          const updateNext = index => {
+            if (index >= settlement.allocations.length) {
+              const remainingUnits = settlement.remaining_units;
+              const remainingMargin = settlement.remaining_margin;
+              const isClosed = remainingUnits <= 1e-12;
+              if (incomingMarginReserved) balanceDelta += settlement.incoming_margin_refund;
+              db.run(
+                `UPDATE trades SET remaining_units = ?, remaining_size_usd = ?,
+                 status = ?, close_reason = CASE WHEN ? = 1 THEN 'NETTED' ELSE close_reason END,
+                 closed_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE closed_at END
+                 WHERE id = ? AND status = 'OPEN'`,
+                [isClosed ? 0 : remainingUnits, isClosed ? 0 : remainingMargin, isClosed ? 'CLOSED' : 'OPEN', isClosed ? 1 : 0, isClosed ? 1 : 0, tradeId],
+                function(incomingUpdateErr) {
+                  if (incomingUpdateErr) return callback(incomingUpdateErr);
+                  if (this.changes !== 1) return callback(new Error('Opened trade changed during position netting.'));
+                  db.run(
+                    `UPDATE accounts SET current_balance = COALESCE(current_balance, 0) + ?,
+                     current_equity = COALESCE(current_equity, 0) + ? WHERE id = ?`,
+                    [balanceDelta, realizedPnl, incomingTrade.account_id],
+                    balanceErr => {
+                      if (balanceErr) return callback(balanceErr);
+                      callback(null, {
+                        matched_units: settlement.matched_units,
+                        remaining_units: isClosed ? 0 : remainingUnits,
+                        status: isClosed ? 'CLOSED' : 'OPEN',
+                        allocations: allocationDetails,
+                        realized_pnl: realizedPnl
+                      });
+                    }
+                  );
+                }
+              );
+              return;
+            }
+
+            const allocation = settlement.allocations[index];
+            const fill = opposingFills.find(item => String(item.id) === String(allocation.trade_id));
+            if (!fill) return callback(new Error('An opposing fill changed during position netting.'));
+            const fillUnitsAfter = allocation.remaining_units;
+            const fillClosed = allocation.closed;
+            const marginReleased = allocation.margin_released;
+            const fillPnl = allocation.pnl;
+            const fillMarginAfter = allocation.remaining_margin;
+            db.run(
+              `UPDATE trades SET remaining_units = ?, remaining_size_usd = ?,
+               pnl = COALESCE(pnl, 0) + ?, status = ?,
+               close_reason = CASE WHEN ? = 1 THEN 'NETTED' ELSE close_reason END,
+               closed_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP ELSE closed_at END
+               WHERE id = ? AND status = 'OPEN'`,
+              [
+                fillClosed ? 0 : fillUnitsAfter,
+                fillClosed ? 0 : fillMarginAfter,
+                fillPnl,
+                fillClosed ? 'CLOSED' : 'OPEN',
+                fillClosed ? 1 : 0,
+                fillClosed ? 1 : 0,
+                fill.id
+              ],
+              function(fillUpdateErr) {
+                if (fillUpdateErr) return callback(fillUpdateErr);
+                if (this.changes !== 1) return callback(new Error('An opposing fill changed during position netting.'));
+                balanceDelta += marginReleased + fillPnl;
+                realizedPnl += fillPnl;
+                allocationDetails.push({
+                  trade_id: fill.id,
+                  units: allocation.units,
+                  pnl: fillPnl,
+                  closed: fillClosed
+                });
+                updateNext(index + 1);
+              }
+            );
+          };
+          updateNext(0);
+        }
+      );
+    }
+  );
+}
+
 function executeTradeForAccount(accountId, order, walletAddress, callback) {
   const { symbol, side, size_usd, margin_used, leverage, order_type, trigger_price } = order;
   const orderType = String(order_type || 'MARKET').toUpperCase();
@@ -7350,9 +7518,6 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
           }
 
           const requestedMargin = Number(margin_used);
-          if (!isForex && requestedMargin > account.current_balance) {
-            return callback({ status: 400, error: `Insufficient available balance ($${account.current_balance.toFixed(2)} available).` });
-          }
           const maxQuoteAgeMs = getMarketQuoteMaxAgeMs(market);
           Promise.all([
             getAuthoritativePrice(market, maxQuoteAgeMs),
@@ -7367,9 +7532,6 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
               : null;
             const margin = isForex ? forexSize.marginUsd : requestedMargin;
             const units = isForex ? forexSize.units : Number(size_usd) / executionPrice;
-            if (margin > account.current_balance) {
-              return callback({ status: 400, error: `Insufficient available balance ($${account.current_balance.toFixed(2)} available).` });
-            }
             let levels;
             try {
               levels = isForex
@@ -7477,13 +7639,14 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
                   (hedgeErr, conflictingTrades) => {
                     if (hedgeErr) return rollback(500, 'Unable to verify opposite open positions.');
                     if (conflictingTrades?.length) return freezeHedgingAccounts(conflictingTrades);
-                    db.run(
+                    const reserveAndInsert = reserveMargin => {
+                      db.run(
                       `UPDATE accounts SET current_balance = current_balance - ?
-                       WHERE id = ? AND current_balance >= ? AND status = 'ACTIVE' AND admin_frozen = 0
+                       WHERE id = ? AND (current_balance >= ? OR ? = 0) AND status = 'ACTIVE' AND admin_frozen = 0
                        AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE account_id = ? AND status = 'PENDING')
                        AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(u.wallet_address) = LOWER(accounts.wallet_address)
                                        AND COALESCE(u.admin_suspended, 0) = 1)`,
-                      [margin, accountId, margin, accountId],
+                      [reserveMargin, accountId, reserveMargin, reserveMargin, accountId],
                       function(updateErr) {
                         if (updateErr) {
                           return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to reserve account balance.' }));
@@ -7501,26 +7664,86 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
                                   user_suspended: true
                                 });
                               }
-                              callback({ status: 409, error: 'Account balance or status changed. Refresh and retry.' });
+                              db.get('SELECT current_balance FROM accounts WHERE id = ?', [accountId], (balanceErr, balanceRow) => {
+                                db.run('ROLLBACK', () => {
+                                  if (balanceErr) return callback({ status: 500, error: 'Unable to verify account balance.' });
+                                  if (Number(balanceRow?.current_balance) < reserveMargin) {
+                                    return callback({
+                                      status: 400,
+                                      error: `Insufficient available balance ($${Number(balanceRow.current_balance).toFixed(2)} available).`
+                                    });
+                                  }
+                                  callback({ status: 409, error: 'Account balance or status changed. Refresh and retry.' });
+                                });
+                              });
                             })
                           );
                         }
                         db.run(
                           `INSERT INTO trades
                            (id, account_id, symbol, market_type, side, entry_price, order_type, trigger_price,
-                            size_usd, units, lot_size, pip_size, sl, tp, status, leverage)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                          [tradeId, accountId, symbol, isForex ? 'FOREX' : 'CRYPTO', side, executionPrice, orderType, tradeStatus === 'PENDING' ? limitTriggerPrice : null, margin, units, lotSize, isForex ? market.pip_size : null, stopLoss, takeProfit, tradeStatus, leverage],
+                            size_usd, units, lot_size, pip_size, sl, tp, status, leverage,
+                            sl_tp_mode, sl_amount, tp_amount, remaining_units, remaining_size_usd, copy_action_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                          [tradeId, accountId, symbol, isForex ? 'FOREX' : 'CRYPTO', side, executionPrice, orderType, tradeStatus === 'PENDING' ? limitTriggerPrice : null, margin, units, lotSize, isForex ? market.pip_size : null, stopLoss, takeProfit, tradeStatus, leverage, order.sl_tp_mode, order.sl_tp_mode === 'amount' ? order.sl_amount : null, order.sl_tp_mode === 'amount' ? order.tp_amount : null, units, margin, order.copy_action_id || null],
                           insertErr => {
                             if (insertErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to create trade.' }));
-                            db.run('COMMIT', commitErr => {
+                            const commitTrade = netting => db.run('COMMIT', commitErr => {
                               if (commitErr) return callback({ status: 500, error: 'Unable to commit trade.' });
-                              callback(null, { success: true, trade_id: tradeId, execution_price: executionPrice, trigger_price: tradeStatus === 'PENDING' ? limitTriggerPrice : null, sl: stopLoss, tp: takeProfit, order_type: orderType, status: tradeStatus, lot_size: lotSize, margin_used: margin });
+                              callback(null, {
+                                success: true,
+                                trade_id: tradeId,
+                                execution_price: executionPrice,
+                                trigger_price: tradeStatus === 'PENDING' ? limitTriggerPrice : null,
+                                sl: stopLoss,
+                                tp: takeProfit,
+                                order_type: orderType,
+                                status: netting?.status || tradeStatus,
+                                lot_size: lotSize,
+                                margin_used: netting ? margin * netting.remaining_units / units : margin,
+                                units: netting?.remaining_units ?? units,
+                                ...(netting?.matched_units ? {
+                                  netted_units: netting.matched_units,
+                                  netted_pnl: netting.realized_pnl,
+                                  netting_allocations: netting.allocations
+                                } : {})
+                              });
+                            });
+                            if (tradeStatus !== 'OPEN') return commitTrade(null);
+                            applyFifoNettingWithinTransaction(tradeId, quoteToUsdRate, false, (nettingErr, netting) => {
+                              if (nettingErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to net the filled position.' }));
+                              const marginToReserve = margin * netting.remaining_units / units;
+                              if (marginToReserve <= 0) return commitTrade(netting);
+                              db.run(
+                                `UPDATE accounts SET current_balance = current_balance - ?
+                                 WHERE id = ? AND current_balance >= ? AND status = 'ACTIVE' AND admin_frozen = 0
+                                   AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE account_id = ? AND status = 'PENDING')
+                                   AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(u.wallet_address) = LOWER(accounts.wallet_address)
+                                                   AND COALESCE(u.admin_suspended, 0) = 1)`,
+                                [marginToReserve, accountId, marginToReserve, accountId],
+                                function(reserveErr) {
+                                  if (reserveErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to reserve account balance.' }));
+                                  if (this.changes !== 1) {
+                                    return db.get('SELECT current_balance FROM accounts WHERE id = ?', [accountId], (balanceErr, balanceRow) => {
+                                      db.run('ROLLBACK', () => {
+                                        if (balanceErr) return callback({ status: 500, error: 'Unable to verify account balance.' });
+                                        callback({
+                                          status: 400,
+                                          error: `Insufficient available balance ($${Number(balanceRow?.current_balance || 0).toFixed(2)} available).`
+                                        });
+                                      });
+                                    });
+                                  }
+                                  commitTrade(netting);
+                                }
+                              );
                             });
                           }
                         );
-                      }
-                    );
+                        }
+                      );
+                      };
+                      reserveAndInsert(tradeStatus === 'PENDING' ? margin : 0);
                   }
                 );
               });
@@ -7532,6 +7755,33 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
         });
       });
     }
+  );
+}
+
+function createCopyAction({
+  id,
+  groupId,
+  walletAddress,
+  leaderTradeId,
+  followerAccountId,
+  actionType,
+  payload
+}, callback) {
+  db.run(
+    `INSERT INTO trade_copy_actions
+     (id, group_id, wallet_address, leader_trade_id, follower_account_id, action_type, payload_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, groupId, walletAddress, leaderTradeId, followerAccountId, actionType, JSON.stringify(payload)],
+    callback
+  );
+}
+
+function finishCopyAction(id, { status, followerTradeId = null, error = null }, callback) {
+  db.run(
+    `UPDATE trade_copy_actions SET status = ?, follower_trade_id = COALESCE(?, follower_trade_id),
+     error = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    [status, followerTradeId, error, id],
+    callback
   );
 }
 
@@ -7550,7 +7800,7 @@ app.post('/api/trades/execute', sensitiveLimiter, requireWalletSession, walletAc
     : [price, sizeUsd, marginUsed, leverage];
   if (!accountId || !market || market.enabled === false || !['BUY', 'SELL'].includes(side) ||
       !['MARKET', 'LIMIT'].includes(orderType) ||
-      !(isForex ? ['pips', 'amount'] : ['price', 'amount']).includes(slTpMode) ||
+      !(isForex ? ['pips', 'amount', 'price'] : ['price', 'amount']).includes(slTpMode) ||
       numericFields.some(value => !Number.isFinite(Number(value)) || Number(value) <= 0) ||
       !Number.isInteger(Number(leverage)) || Number(leverage) > 50 ||
       (!isForex && Math.abs(Number(sizeUsd) - Number(marginUsed) * Number(leverage)) > 0.01) ||
@@ -7641,45 +7891,76 @@ app.post('/api/trades/execute', sensitiveLimiter, requireWalletSession, walletAc
                     followerOrder.sl_amount = order.sl_amount == null ? null : order.sl_amount * ratio;
                     followerOrder.tp_amount = order.tp_amount == null ? null : order.tp_amount * ratio;
                   }
-                  if (!Number.isFinite(followerOrder.margin_used) || !Number.isFinite(followerOrder.size_usd) ||
-                      followerOrder.margin_used <= 0 || followerOrder.size_usd <= 0) {
-                    results.push({ account_id: follower.account_id, success: false, error: 'Follower size percentage results in an invalid order size.' });
-                    return copyNext(index + 1);
-                  }
-                  executeTradeForAccount(follower.account_id, followerOrder, req.walletAddress, (followerErr, followerTrade) => {
-                    if (followerErr) {
+                  const actionId = `cpa_${crypto.randomBytes(12).toString('hex')}`;
+                  followerOrder.copy_action_id = actionId;
+                  const invalidFollowerSize = !Number.isFinite(followerOrder.margin_used) ||
+                    !Number.isFinite(followerOrder.size_usd) ||
+                    followerOrder.margin_used <= 0 || followerOrder.size_usd <= 0;
+                  const saveFailure = (message, hedgingViolation = false) => finishCopyAction(
+                    actionId,
+                    { status: 'FAILED', error: message },
+                    actionErr => {
                       results.push({
                         account_id: follower.account_id,
                         success: false,
-                        error: followerErr.error,
-                        hedging_violation: followerErr.hedging_violation
+                        action_id: actionId,
+                        action_type: 'OPEN',
+                        error: actionErr ? 'Follower action failed and its retry record could not be updated.' : message,
+                        ...(hedgingViolation ? { hedging_violation: true } : {})
+                      });
+                      copyNext(index + 1);
+                    }
+                  );
+                  createCopyAction({
+                    id: actionId,
+                    groupId: activeGroup.id,
+                    walletAddress: req.walletAddress,
+                    leaderTradeId: leaderTrade.trade_id,
+                    followerAccountId: follower.account_id,
+                    actionType: 'OPEN',
+                    payload: { order: followerOrder, size_pct: follower.size_pct }
+                  }, actionInsertErr => {
+                    if (actionInsertErr) {
+                      console.error('Unable to record copy-trading action:', actionInsertErr.message);
+                      results.push({
+                        account_id: follower.account_id,
+                        success: false,
+                        error: 'Follower order was not submitted because its retry record could not be saved.'
                       });
                       return copyNext(index + 1);
                     }
-                    db.run(
-                      `INSERT INTO trade_copy_links (leader_trade_id, follower_trade_id, group_id)
-                       VALUES (?, ?, ?)`,
-                      [leaderTrade.trade_id, followerTrade.trade_id, activeGroup.id],
-                      linkErr => {
-                        if (linkErr) {
-                          console.error('Unable to link copied trade:', linkErr.message);
-                          results.push({
-                            account_id: follower.account_id,
-                            success: false,
-                            trade_id: followerTrade.trade_id,
-                            error: 'Follower trade opened, but its copy link could not be saved.'
-                          });
-                        } else {
-                          results.push({
-                            account_id: follower.account_id,
-                            success: true,
-                            trade_id: followerTrade.trade_id,
-                            execution_price: followerTrade.execution_price
-                          });
+                    if (invalidFollowerSize) return saveFailure('Follower size percentage results in an invalid order size.');
+                    executeTradeForAccount(follower.account_id, followerOrder, req.walletAddress, (followerErr, followerTrade) => {
+                      if (followerErr) return saveFailure(followerErr.error, followerErr.hedging_violation);
+                      db.run(
+                        `INSERT INTO trade_copy_links (leader_trade_id, follower_trade_id, group_id, size_pct)
+                         VALUES (?, ?, ?, ?)`,
+                        [leaderTrade.trade_id, followerTrade.trade_id, activeGroup.id, follower.size_pct],
+                        linkErr => {
+                          if (linkErr) {
+                            console.error('Unable to link copied trade:', linkErr.message);
+                            return saveFailure('Follower trade opened, but its copy link could not be saved.');
+                          }
+                          finishCopyAction(
+                            actionId,
+                            { status: 'SUCCEEDED', followerTradeId: followerTrade.trade_id },
+                            actionUpdateErr => {
+                              results.push({
+                                account_id: follower.account_id,
+                                success: !actionUpdateErr,
+                                trade_id: followerTrade.trade_id,
+                                execution_price: followerTrade.execution_price,
+                                ...(actionUpdateErr ? {
+                                  action_id: actionId,
+                                  error: 'Follower trade opened, but its copy status could not be confirmed.'
+                                } : {})
+                              });
+                              copyNext(index + 1);
+                            }
+                          );
                         }
-                        copyNext(index + 1);
-                      }
-                    );
+                      );
+                    });
                   });
                 };
                 copyNext(0);
@@ -7690,6 +7971,226 @@ app.post('/api/trades/execute', sensitiveLimiter, requireWalletSession, walletAc
       });
     }
   );
+});
+
+function updateTradeForWallet(tradeId, walletAddress, changes, callback) {
+  db.get(
+    `SELECT t.*, a.wallet_address FROM trades t
+     JOIN accounts a ON a.id = t.account_id
+     WHERE t.id = ? AND t.status IN ('OPEN', 'PENDING')`,
+    [tradeId],
+    (lookupErr, trade) => {
+      if (lookupErr) return callback({ status: 500, error: 'Unable to load trade for update.' });
+      if (!trade) return callback({ status: 404, error: 'Open trade not found.' });
+      if (trade.wallet_address.toLowerCase() !== walletAddress) {
+        return callback({ status: 403, error: 'Wallet does not own this trade.' });
+      }
+      const market = getTradeMarket(trade.symbol);
+      if (!market || market.enabled === false) return callback({ status: 409, error: 'The trade market is no longer available.' });
+      const isPending = trade.status === 'PENDING';
+      const allowedModes = market.asset_class === 'FOREX' ? ['pips', 'amount', 'price'] : ['price', 'amount'];
+      const updateValues = mergeTradeUpdateValues(trade, changes);
+      const { mode, trigger_price: triggerPrice, sl, tp, sl_amount: slAmount, tp_amount: tpAmount } = updateValues;
+      const currentEntryPrice = Number(isPending ? trade.trigger_price : trade.entry_price);
+      const slValue = mode === 'pips' && !Object.hasOwn(changes, 'sl') && trade.sl != null
+        ? Math.abs(currentEntryPrice - Number(trade.sl)) / Number(market.pip_size)
+        : sl;
+      const tpValue = mode === 'pips' && !Object.hasOwn(changes, 'tp') && trade.tp != null
+        ? Math.abs(Number(trade.tp) - currentEntryPrice) / Number(market.pip_size)
+        : tp;
+      const numericValues = [slValue, tpValue, slAmount, tpAmount]
+        .filter(value => value != null)
+        .map(Number);
+      if (!allowedModes.includes(mode) ||
+          numericValues.some(value => !Number.isFinite(value) || value <= 0) ||
+          (isPending && (trade.order_type !== 'LIMIT' || !Number.isFinite(triggerPrice) || triggerPrice <= 0)) ||
+          (!isPending && changes.trigger_price != null)) {
+        return callback({ status: 400, error: 'Invalid trade update parameters.' });
+      }
+      if (mode === 'amount' &&
+          ((slAmount != null && (!Number.isFinite(Number(slAmount)) || Number(slAmount) <= 0)) ||
+           (tpAmount != null && (!Number.isFinite(Number(tpAmount)) || Number(tpAmount) <= 0)))) {
+        return callback({ status: 400, error: 'SL/TP dollar amounts must be positive.' });
+      }
+      const units = Number(trade.remaining_units ?? trade.units);
+      const entryPrice = isPending ? triggerPrice : Number(trade.entry_price);
+      const quotePromise = market.asset_class === 'FOREX'
+        ? getLiveForexQuoteToUsdRate(market, getMarketQuoteMaxAgeMs(market))
+        : Promise.resolve(1);
+      quotePromise.then(quoteToUsdRate => {
+        let levels;
+        try {
+          levels = market.asset_class === 'FOREX'
+            ? resolveForexStopTargetPrices({
+                executionPrice: entryPrice,
+                units,
+                quoteToUsdRate,
+                pipSize: market.pip_size,
+                side: trade.side,
+                mode,
+                sl: slValue,
+                tp: tpValue,
+                slAmount,
+                tpAmount
+              })
+            : resolveStopTargetPrices({
+                executionPrice: entryPrice,
+                units,
+                side: trade.side,
+                mode,
+                sl: slValue,
+                tp: tpValue,
+                slAmount,
+                tpAmount
+              });
+        } catch (levelErr) {
+          return callback({ status: 400, error: levelErr.message });
+        }
+        db.run(
+          `UPDATE trades SET trigger_price = ?, entry_price = CASE WHEN status = 'PENDING' THEN ? ELSE entry_price END,
+           sl = ?, tp = ?, sl_tp_mode = ?, sl_amount = ?, tp_amount = ?
+           WHERE id = ? AND status = ?`,
+          [
+            isPending ? triggerPrice : trade.trigger_price,
+            entryPrice,
+            levels.sl,
+            levels.tp,
+            mode,
+            mode === 'amount' ? slAmount : null,
+            mode === 'amount' ? tpAmount : null,
+            tradeId,
+            trade.status
+          ],
+          function(updateErr) {
+            if (updateErr) return callback({ status: 500, error: 'Unable to update trade protection or entry.' });
+            if (this.changes !== 1) return callback({ status: 409, error: 'Trade changed before the update could be applied.' });
+            callback(null, {
+              trade_id: tradeId,
+              status: trade.status,
+              trigger_price: isPending ? triggerPrice : trade.trigger_price,
+              sl: levels.sl,
+              tp: levels.tp,
+              sl_tp_mode: mode,
+              sl_amount: mode === 'amount' ? slAmount : null,
+              tp_amount: mode === 'amount' ? tpAmount : null,
+              entry_price: entryPrice,
+              market_type: trade.market_type,
+              side: trade.side,
+              pip_size: trade.pip_size
+            });
+          }
+        );
+      }).catch(quoteErr => callback({ status: 503, error: `Unable to load an updated market conversion rate: ${quoteErr.message}` }));
+    }
+  );
+}
+
+function getCopyTradeUpdateChanges(leaderTrade, sizePct) {
+  const market = getTradeMarket(leaderTrade.symbol);
+  const mode = leaderTrade.sl_tp_mode || (market?.asset_class === 'FOREX' ? 'pips' : 'price');
+  const changes = { sl_tp_mode: mode };
+  if (leaderTrade.status === 'PENDING') changes.trigger_price = Number(leaderTrade.trigger_price);
+  if (mode === 'amount') {
+    const ratio = Number(sizePct) / 100;
+    changes.sl_amount = leaderTrade.sl_amount == null ? null : Number(leaderTrade.sl_amount) * ratio;
+    changes.tp_amount = leaderTrade.tp_amount == null ? null : Number(leaderTrade.tp_amount) * ratio;
+  } else if (mode === 'pips') {
+    const entryPrice = Number(leaderTrade.status === 'PENDING' ? leaderTrade.trigger_price : leaderTrade.entry_price);
+    const pipSize = Number(leaderTrade.pip_size || market?.pip_size);
+    changes.sl = leaderTrade.sl == null ? null : Math.abs(entryPrice - Number(leaderTrade.sl)) / pipSize;
+    changes.tp = leaderTrade.tp == null ? null : Math.abs(Number(leaderTrade.tp) - entryPrice) / pipSize;
+  } else {
+    changes.sl = leaderTrade.sl == null ? null : Number(leaderTrade.sl);
+    changes.tp = leaderTrade.tp == null ? null : Number(leaderTrade.tp);
+  }
+  return changes;
+}
+
+app.post('/api/trades/update', sensitiveLimiter, requireWalletSession, walletActionLimiter, requireUserNotSuspended, (req, res) => {
+  const body = req.body || {};
+  const tradeId = body.trade_id;
+  if (typeof tradeId !== 'string' || !tradeId) return res.status(400).json({ error: 'Trade ID is required.' });
+  const changes = {};
+  for (const field of ['trigger_price', 'sl', 'tp', 'sl_amount', 'tp_amount']) {
+    if (Object.hasOwn(body, field)) {
+      changes[field] = body[field] == null ? null : Number(body[field]);
+    }
+  }
+  if (Object.hasOwn(body, 'sl_tp_mode')) changes.sl_tp_mode = body.sl_tp_mode;
+  updateTradeForWallet(tradeId, req.walletAddress, changes, (updateErr, updatedTrade) => {
+    if (updateErr) return res.status(updateErr.status).json({ error: updateErr.error });
+    db.all(
+      `SELECT l.group_id, l.leader_trade_id, l.follower_trade_id, fa.id AS follower_account_id,
+       l.size_pct
+       FROM trade_copy_links l
+       JOIN trades ft ON ft.id = l.follower_trade_id AND ft.status IN ('OPEN', 'PENDING')
+       JOIN accounts fa ON fa.id = ft.account_id
+       WHERE l.leader_trade_id = ? ORDER BY l.created_at, l.follower_trade_id`,
+      [tradeId],
+      (linksErr, links) => {
+        if (linksErr) {
+          console.error('Unable to load follower trades for update:', linksErr.message);
+          return res.json({
+            success: true,
+            trade: updatedTrade,
+            copy_error: 'Leader trade updated, but follower updates could not be loaded.'
+          });
+        }
+        const results = [];
+        const updateNext = index => {
+          if (index >= links.length) return res.json({ success: true, trade: updatedTrade, copy_results: results });
+          const link = links[index];
+          const followerChanges = getCopyTradeUpdateChanges(updatedTrade, link.size_pct);
+          const actionId = `cpa_${crypto.randomBytes(12).toString('hex')}`;
+          createCopyAction({
+            id: actionId,
+            groupId: link.group_id,
+            walletAddress: req.walletAddress,
+            leaderTradeId: tradeId,
+            followerAccountId: link.follower_account_id,
+            actionType: 'UPDATE',
+            payload: { trade_id: link.follower_trade_id, changes: followerChanges, size_pct: link.size_pct }
+          }, actionInsertErr => {
+            if (actionInsertErr) {
+              results.push({
+                account_id: link.follower_account_id,
+                success: false,
+                error: 'Follower update was not attempted because its retry record could not be saved.'
+              });
+              return updateNext(index + 1);
+            }
+            updateTradeForWallet(link.follower_trade_id, req.walletAddress, followerChanges, (followerErr, followerTrade) => {
+              if (followerErr) {
+                return finishCopyAction(actionId, { status: 'FAILED', error: followerErr.error }, actionErr => {
+                  results.push({
+                    account_id: link.follower_account_id,
+                    success: false,
+                    action_id: actionId,
+                    action_type: 'UPDATE',
+                    error: actionErr ? 'Follower update failed and its retry record could not be updated.' : followerErr.error
+                  });
+                  updateNext(index + 1);
+                });
+              }
+              finishCopyAction(actionId, { status: 'SUCCEEDED', followerTradeId: link.follower_trade_id }, actionErr => {
+                results.push({
+                  account_id: link.follower_account_id,
+                  success: !actionErr,
+                  trade_id: link.follower_trade_id,
+                  ...(actionErr ? {
+                    action_id: actionId,
+                    error: 'Follower update applied, but its copy status could not be confirmed.'
+                  } : {})
+                });
+                updateNext(index + 1);
+              });
+            });
+          });
+        };
+        updateNext(0);
+      }
+    );
+  });
 });
 
 function closeTradeForWallet(tradeId, walletAddress, callback, options = {}) {
@@ -7724,35 +8225,64 @@ function closeTradeForWallet(tradeId, walletAddress, callback, options = {}) {
         if (!market) return callback({ status: 409, error: 'The trade market is no longer configured.' });
         const overridePrice = Number(options.exitPrice);
         const pricePromise = trade.status === 'PENDING'
-          ? Promise.resolve(Number(trade.entry_price))
+          ? Promise.resolve({})
           : Number.isFinite(overridePrice) && overridePrice > 0
-            ? Promise.resolve(overridePrice)
-            : getAuthoritativePrice(market);
+            ? Promise.resolve({ value: overridePrice })
+            : getAuthoritativePrice(market).then(value => ({ value }), error => ({ error }));
         const conversionPromise = trade.status === 'PENDING'
-          ? Promise.resolve(1)
-          : getLiveForexQuoteToUsdRate(market);
-        Promise.all([pricePromise, conversionPromise]).then(([price, quoteToUsdRate]) => {
-        const pnl = trade.status === 'PENDING'
-          ? 0
-          : calculateUnrealizedPnl(trade, price, quoteToUsdRate);
-        const returnedMargin = getTradeMargin(trade) + pnl;
+          ? Promise.resolve({})
+          : market.asset_class === 'FOREX'
+          ? getLiveForexQuoteToUsdRate(market).then(value => ({ value }), error => ({ error }))
+          : Promise.resolve({ value: 1 });
+        Promise.all([pricePromise, conversionPromise]).then(([priceResult, conversionResult]) => {
         db.serialize(() => {
-          db.run('BEGIN IMMEDIATE');
-          db.run(
-            `UPDATE trades SET status = 'CLOSED', pnl = ?, closed_at = CURRENT_TIMESTAMP
-             WHERE id = ? AND status = ?`,
-            [pnl, tradeId, trade.status],
-            function(updateErr) {
-              if (updateErr || this.changes !== 1) {
-                return db.run('ROLLBACK', () => callback({ status: 409, error: 'Trade was already closed.' }));
-              }
-              db.run(
-                `UPDATE accounts SET current_balance = current_balance + ?, current_equity = current_equity + ?
-                 WHERE id = ?`,
-                [returnedMargin, pnl, trade.account_id],
-                (balanceErr) => {
-                  if (balanceErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to settle trade.' }));
-                  loadAccountWithLiveRisk(trade.account_id, (accountErr, account) => {
+          db.run('BEGIN IMMEDIATE', beginErr => {
+            if (beginErr) return callback({ status: 500, error: 'Unable to begin trade settlement.' });
+            db.get(
+              `SELECT * FROM trades WHERE id = ? AND status IN ('OPEN', 'PENDING')`,
+              [tradeId],
+              (currentErr, currentTrade) => {
+                if (currentErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to reload trade for settlement.' }));
+                if (!currentTrade) return db.run('ROLLBACK', () => callback({ status: 409, error: 'Trade was already closed.' }));
+                const isPending = currentTrade.status === 'PENDING';
+                if (!isPending && priceResult.error) {
+                  return db.run('ROLLBACK', () => callback({ status: 503, error: 'Unable to obtain a fresh market price. Please retry.' }));
+                }
+                if (!isPending && priceResult.value == null) {
+                  return db.run('ROLLBACK', () => callback({ status: 409, error: 'The limit order filled before cancellation completed. Refresh and retry.' }));
+                }
+                if (!isPending && market.asset_class === 'FOREX' && conversionResult.error) {
+                  return db.run('ROLLBACK', () => callback({ status: 503, error: 'Unable to obtain a fresh currency conversion rate. Please retry.' }));
+                }
+                if (!isPending && market.asset_class === 'FOREX' && conversionResult.value == null) {
+                  return db.run('ROLLBACK', () => callback({ status: 409, error: 'The limit order filled before cancellation completed. Refresh and retry.' }));
+                }
+                const price = isPending ? Number(currentTrade.entry_price) : priceResult.value;
+                const quoteToUsdRate = isPending ? 1 : conversionResult.value;
+                let pnl;
+                try {
+                  pnl = isPending ? 0 : calculateUnrealizedPnl(currentTrade, price, quoteToUsdRate);
+                } catch (pnlErr) {
+                  return db.run('ROLLBACK', () => callback({ status: 400, error: pnlErr.message }));
+                }
+                const returnedMargin = getTradeMargin(currentTrade) + pnl;
+                const closeReason = isPending ? 'CANCELLED' : options.closeReason || 'USER';
+                db.run(
+                  `UPDATE trades SET status = 'CLOSED', pnl = COALESCE(pnl, 0) + ?, closed_at = CURRENT_TIMESTAMP,
+                   close_reason = ?, remaining_units = 0, remaining_size_usd = 0
+                   WHERE id = ? AND status = ?`,
+                  [pnl, closeReason, tradeId, currentTrade.status],
+                  function(updateErr) {
+                    if (updateErr || this.changes !== 1) {
+                      return db.run('ROLLBACK', () => callback({ status: 409, error: 'Trade was already closed.' }));
+                    }
+                    db.run(
+                      `UPDATE accounts SET current_balance = current_balance + ?, current_equity = current_equity + ?
+                       WHERE id = ?`,
+                      [returnedMargin, pnl, currentTrade.account_id],
+                      (balanceErr) => {
+                        if (balanceErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to settle trade.' }));
+                        loadAccountWithLiveRisk(currentTrade.account_id, (accountErr, account) => {
                       if (accountErr || !account) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to verify account limits.' }));
                       const breach = getRiskBreach(account, account);
                       const activeLock = breach || getActiveLock(account);
@@ -7776,14 +8306,17 @@ function closeTradeForWallet(tradeId, walletAddress, callback, options = {}) {
                         }, true);
                       });
                     });
-                }
-              );
-            }
-          );
+                      }
+                    );
+                  }
+                );
+              }
+            );
+          });
         });
         }).catch((priceError) => {
-          console.error('Unable to obtain trade closing price:', priceError.message);
-          callback({ status: 503, error: 'Unable to obtain a fresh market price. Please retry.' });
+          console.error('Unable to prepare trade settlement:', priceError.message);
+          callback({ status: 503, error: 'Unable to prepare trade settlement. Please retry.' });
         });
       });
       });
@@ -7793,9 +8326,10 @@ function closeTradeForWallet(tradeId, walletAddress, callback, options = {}) {
 
 function closeOutstandingCopyTrades(walletAddress, callback, options = {}) {
   db.all(
-    `SELECT l.leader_trade_id, l.follower_trade_id, fa.id AS account_id
+    `SELECT l.group_id, l.leader_trade_id, l.follower_trade_id, fa.id AS account_id
      FROM trade_copy_links l
      JOIN trades lt ON lt.id = l.leader_trade_id AND lt.status = 'CLOSED'
+       AND COALESCE(lt.close_reason, '') != 'NETTED'
      JOIN accounts la ON la.id = lt.account_id AND LOWER(la.wallet_address) = LOWER(?)
      JOIN trades ft ON ft.id = l.follower_trade_id AND ft.status IN ('OPEN', 'PENDING')
      JOIN accounts fa ON fa.id = ft.account_id AND LOWER(fa.wallet_address) = LOWER(?)
@@ -7810,37 +8344,226 @@ function closeOutstandingCopyTrades(walletAddress, callback, options = {}) {
         const exitPrice = String(linked.leader_trade_id) === String(options.leaderTradeId)
           ? options.exitPrice
           : null;
-        closeTradeForWallet(linked.follower_trade_id, walletAddress, (closeErr, closedTrade) => {
-          results.push(closeErr?.status === 404
-            ? {
+        const actionId = `cpa_close_${linked.leader_trade_id}_${linked.follower_trade_id}`;
+        const payload = {
+          trade_id: linked.follower_trade_id,
+          exit_price: exitPrice
+        };
+        db.run(
+          `INSERT INTO trade_copy_actions
+           (id, group_id, wallet_address, leader_trade_id, follower_account_id, action_type, payload_json)
+           VALUES (?, ?, ?, ?, ?, 'CLOSE', ?)
+           ON CONFLICT(id) DO UPDATE SET status = 'PENDING', error = NULL,
+             payload_json = excluded.payload_json, updated_at = CURRENT_TIMESTAMP`,
+          [
+            actionId,
+            linked.group_id,
+            walletAddress,
+            linked.leader_trade_id,
+            linked.account_id,
+            JSON.stringify(payload)
+          ],
+          actionInsertErr => {
+            closeTradeForWallet(linked.follower_trade_id, walletAddress, (closeErr, closedTrade) => {
+              const successful = !closeErr || closeErr.status === 404;
+              const actionStatus = successful ? 'SUCCEEDED' : 'FAILED';
+              const result = {
                 leader_trade_id: linked.leader_trade_id,
                 account_id: linked.account_id,
                 trade_id: linked.follower_trade_id,
-                success: true,
-                already_closed: true
+                action_type: 'CLOSE',
+                success: successful && !actionInsertErr,
+                ...(closeErr?.status === 404 ? { already_closed: true } : {}),
+                ...(closedTrade ? { pnl: closedTrade.pnl } : {}),
+                ...(actionInsertErr
+                  ? { action_id: actionId, error: 'Follower close ran, but its retry record could not be saved.' }
+                  : closeErr && closeErr.status !== 404
+                    ? { action_id: actionId, error: closeErr.error }
+                    : {})
+              };
+              if (actionInsertErr) {
+                console.error('Unable to record copied trade close:', actionInsertErr.message);
+                results.push(result);
+                return closeNext(index + 1);
               }
-            : closeErr
-            ? {
-                leader_trade_id: linked.leader_trade_id,
-                account_id: linked.account_id,
-                trade_id: linked.follower_trade_id,
-                success: false,
-                error: closeErr.error
-              }
-            : {
-                leader_trade_id: linked.leader_trade_id,
-                account_id: linked.account_id,
-                trade_id: linked.follower_trade_id,
-                success: true,
-                pnl: closedTrade.pnl
+              finishCopyAction(actionId, {
+                status: actionStatus,
+                followerTradeId: linked.follower_trade_id,
+                error: successful ? null : closeErr.error
+              }, actionUpdateErr => {
+                if (actionUpdateErr) {
+                  result.success = false;
+                  result.action_id = actionId;
+                  result.error = 'Follower close ran, but its copy status could not be confirmed.';
+                }
+                results.push(result);
+                closeNext(index + 1);
               });
-          closeNext(index + 1);
-        }, { exitPrice });
+            }, { exitPrice, closeReason: 'COPY' });
+          }
+        );
       };
       closeNext(0);
     }
   );
 }
+
+app.post('/api/trade-copy/actions/:actionId/retry', sensitiveLimiter, requireWalletSession, walletActionLimiter, (req, res) => {
+  const actionId = String(req.params.actionId || '');
+  db.get(
+    `SELECT * FROM trade_copy_actions
+     WHERE id = ? AND LOWER(wallet_address) = LOWER(?)`,
+    [actionId, req.walletAddress],
+    (actionErr, action) => {
+      if (actionErr) return res.status(500).json({ error: 'Unable to load the failed copy action.' });
+      if (!action) return res.status(404).json({ error: 'Copy action not found.' });
+      if (!['FAILED', 'PENDING', 'PROCESSING'].includes(action.status)) {
+        return res.status(409).json({ error: 'This copy action is already being processed or has completed.' });
+      }
+      const startAction = next => db.run(
+        `UPDATE trade_copy_actions SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND (
+           status IN ('FAILED', 'PENDING') OR
+           (status = 'PROCESSING' AND updated_at < datetime('now', '-2 minutes'))
+         )`,
+        [actionId],
+        function(startErr) {
+          if (startErr) return res.status(500).json({ error: 'Unable to start the copy-action retry.' });
+          if (this.changes !== 1) return res.status(409).json({ error: 'This copy action changed before retry.' });
+          next();
+        }
+      );
+      const markFailure = (error, status = 409) => finishCopyAction(
+        actionId,
+        { status: 'FAILED', error },
+        finishErr => res.status(status).json({
+          success: false,
+          action_id: actionId,
+          error: finishErr ? 'Copy action failed and its retry status could not be saved.' : error
+        })
+      );
+      let payload;
+      try {
+        payload = JSON.parse(action.payload_json);
+      } catch {
+        return markFailure('The saved copy action is invalid.', 500);
+      }
+      const runAction = () => {
+        if (action.action_type === 'OPEN') {
+          const order = payload.order;
+          if (!order) return markFailure('The saved follower order is missing.', 500);
+          const attemptId = action.attempts === 0 ? action.id : `${action.id}_r${Number(action.attempts) + 1}`;
+          db.get(
+            `SELECT id, status, cancel_reason, entry_price, trigger_price
+             FROM trades WHERE copy_action_id IN (?, ?) ORDER BY created_at DESC LIMIT 1`,
+            [action.id, attemptId],
+            (existingErr, existingTrade) => {
+              if (existingErr) return markFailure('Unable to verify prior follower execution.', 500);
+              const reusableTrade = existingTrade && !(existingTrade.status === 'CLOSED' && existingTrade.cancel_reason);
+              const execute = tradeId => {
+                db.run(
+                  `INSERT OR IGNORE INTO trade_copy_links
+                   (leader_trade_id, follower_trade_id, group_id, size_pct) VALUES (?, ?, ?, ?)`,
+                  [action.leader_trade_id, tradeId, action.group_id, payload.size_pct || 100],
+                  linkErr => {
+                    if (linkErr) return markFailure('Follower order exists, but its copy link could not be restored.', 500);
+                    finishCopyAction(actionId, {
+                      status: 'SUCCEEDED',
+                      followerTradeId: tradeId
+                    }, finishErr => {
+                      if (finishErr) return res.status(500).json({
+                        success: false,
+                        action_id: actionId,
+                        error: 'Follower order was restored, but its copy status could not be confirmed.'
+                      });
+                      res.json({ success: true, action_id: actionId, trade_id: tradeId });
+                    });
+                  }
+                );
+              };
+              if (reusableTrade) return execute(existingTrade.id);
+              db.get(
+                `SELECT * FROM trades WHERE id = ?`,
+                [action.leader_trade_id],
+                (leaderErr, leaderTrade) => {
+                  if (leaderErr) return markFailure('Unable to verify the leader trade before retrying.', 500);
+                  if (!leaderTrade || !['OPEN', 'PENDING'].includes(leaderTrade.status)) {
+                    return markFailure('The leader trade is no longer open or pending; retrying this follower open would create a stale position.');
+                  }
+                  const latestOrderState = getCopyTradeUpdateChanges(leaderTrade, payload.size_pct || 100);
+                  Object.assign(order, latestOrderState, {
+                    order_type: leaderTrade.status === 'PENDING' ? 'LIMIT' : 'MARKET',
+                    trigger_price: leaderTrade.status === 'PENDING' ? Number(leaderTrade.trigger_price) : null
+                  });
+                  order.copy_action_id = attemptId;
+                  executeTradeForAccount(action.follower_account_id, order, req.walletAddress, (openErr, followerTrade) => {
+                    if (openErr) return markFailure(openErr.error);
+                    execute(followerTrade.trade_id);
+                  });
+                }
+              );
+            }
+          );
+          return;
+        }
+        if (action.action_type === 'CLOSE') {
+          return closeTradeForWallet(
+            payload.trade_id,
+            req.walletAddress,
+            (closeErr, closedTrade) => {
+              if (closeErr && closeErr.status !== 404) return markFailure(closeErr.error);
+              finishCopyAction(actionId, {
+                status: 'SUCCEEDED',
+                followerTradeId: payload.trade_id
+              }, finishErr => finishErr
+                ? res.status(500).json({ error: 'Follower close completed, but its copy status could not be confirmed.' })
+                : res.json({ success: true, action_id: actionId, already_closed: closeErr?.status === 404, pnl: closedTrade?.pnl }));
+            },
+            { exitPrice: payload.exit_price, closeReason: 'COPY' }
+          );
+        }
+        if (action.action_type === 'UPDATE') {
+          return db.get(
+            `SELECT t.* FROM trades t JOIN accounts a ON a.id = t.account_id
+             WHERE t.id = ? AND LOWER(a.wallet_address) = LOWER(?)`,
+            [action.leader_trade_id, req.walletAddress],
+            (leaderErr, leaderTrade) => {
+              if (leaderErr) return markFailure('Unable to verify the latest leader trade before retrying.', 500);
+              if (!leaderTrade || !['OPEN', 'PENDING'].includes(leaderTrade.status)) {
+                return markFailure('The leader trade is no longer open or pending; its update cannot be mirrored.');
+              }
+              const latestChanges = getCopyTradeUpdateChanges(leaderTrade, payload.size_pct || 100);
+              updateTradeForWallet(payload.trade_id, req.walletAddress, latestChanges, (updateErr, updatedTrade) => {
+                if (updateErr) return markFailure(updateErr.error);
+                finishCopyAction(actionId, {
+                  status: 'SUCCEEDED',
+                  followerTradeId: payload.trade_id
+                }, finishErr => finishErr
+                  ? res.status(500).json({ error: 'Follower update completed, but its copy status could not be confirmed.' })
+                  : res.json({ success: true, action_id: actionId, trade: updatedTrade }));
+              });
+            }
+          );
+        }
+        return markFailure('Unsupported copy action type.', 400);
+      };
+
+      if (action.action_type !== 'OPEN') return startAction(runAction);
+      db.get(
+        `SELECT active FROM trade_copy_groups
+         WHERE id = ? AND LOWER(wallet_address) = LOWER(?)`,
+        [action.group_id, req.walletAddress],
+        (groupErr, group) => {
+          if (groupErr) return markFailure('Unable to verify the copy-trading group.', 500);
+          if (!group || Number(group.active) !== 1) return res.status(409).json({
+            error: 'This copy group is no longer active; the action cannot be retried.'
+          });
+          startAction(runAction);
+        }
+      );
+    }
+  );
+});
 
 const stopOrderChecksInProgress = new Set();
 let stopOrderSweepInProgress = false;
@@ -7893,7 +8616,7 @@ function checkServerStopOrders() {
               if (copyErr) console.error('Unable to close copied trades after stop execution:', copyErr.message);
               stopOrderChecksInProgress.delete(trade.id);
               closeNext(index + 1);
-            }, { leaderTradeId: trade.id, exitPrice: trade.exitPrice });
+            }, { leaderTradeId: trade.id, exitPrice: trade.exitPrice, closeReason: 'STOP' });
           } else {
             stopOrderChecksInProgress.delete(trade.id);
             closeNext(index + 1);
@@ -8166,13 +8889,41 @@ app.get('/api/trades/active', requireWalletSession, (req, res) => {
           liveAccount.status === 'CLOSED' ||
           liveAccount.lock_reason === 'MLL' ||
           Number(liveAccount.permanent_lock) === 1;
-        res.json({
-          trades: failedAccount ? [] : (liveAccount.open_trades || []),
-          risk_balance: getRiskBalance(liveAccount),
-          lock: lock || getActiveLock(liveAccount),
-          account_status: liveAccount.status,
-          lock_reason: liveAccount.lock_reason
-        });
+        db.all(
+          `SELECT id, symbol, cancel_reason, closed_at
+           FROM trades
+           WHERE account_id = ? AND status = 'CLOSED' AND order_type = 'LIMIT'
+             AND cancel_reason IS NOT NULL AND closed_at >= datetime('now', '-24 hours')
+           ORDER BY closed_at DESC
+           LIMIT 10`,
+          [accountId],
+          (cancelErr, cancelledOrders) => {
+            if (cancelErr) return res.status(500).json({ error: 'Unable to load recent limit-order cancellation details.' });
+            db.all(
+              `SELECT ca.id AS action_id, ca.action_type, ca.leader_trade_id,
+               ca.follower_account_id, ca.error, ca.updated_at
+               FROM trade_copy_actions ca
+               LEFT JOIN trades lt ON lt.id = ca.leader_trade_id
+               WHERE LOWER(ca.wallet_address) = LOWER(?) AND ca.status = 'FAILED'
+                 AND (ca.follower_account_id = ? OR lt.account_id = ?)
+               ORDER BY ca.updated_at DESC LIMIT 10`,
+              [req.walletAddress, accountId, accountId],
+              (copyErr, copyActions) => {
+                if (copyErr) return res.status(500).json({ error: 'Unable to load copy-trading action failures.' });
+                res.json({
+                  trades: failedAccount ? [] : (liveAccount.open_trades || []),
+                  positions: failedAccount ? [] : (liveAccount.open_positions || []),
+                  cancelled_orders: cancelledOrders || [],
+                  copy_actions: copyActions || [],
+                  risk_balance: getRiskBalance(liveAccount),
+                  lock: lock || getActiveLock(liveAccount),
+                  account_status: liveAccount.status,
+                  lock_reason: liveAccount.lock_reason
+                });
+              }
+            );
+          }
+        );
       });
     });
   });

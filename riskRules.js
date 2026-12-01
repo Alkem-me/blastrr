@@ -10,12 +10,13 @@ function getRiskBalance(account) {
 }
 
 function calculateUnrealizedPnl(trade, currentPrice, quoteToUsdRate = 1) {
+  const units = Number(trade.remaining_units ?? trade.units);
+  const openTrade = { ...trade, units };
   if (trade.market_type === 'FOREX') {
-    return calculateForexPnl(trade, currentPrice, quoteToUsdRate);
+    return calculateForexPnl(openTrade, currentPrice, quoteToUsdRate);
   }
   const price = Number(currentPrice);
   const entryPrice = Number(trade.entry_price);
-  const units = Number(trade.units);
   if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(entryPrice) || entryPrice <= 0 ||
       !Number.isFinite(units) || units <= 0 || !['BUY', 'SELL'].includes(trade.side)) {
     throw new Error('Cannot calculate live risk from an invalid trade or market price.');
@@ -24,7 +25,7 @@ function calculateUnrealizedPnl(trade, currentPrice, quoteToUsdRate = 1) {
 }
 
 function getTradeMargin(trade) {
-  const margin = Number(trade.size_usd);
+  const margin = Number(trade.remaining_size_usd ?? trade.size_usd);
   if (!Number.isFinite(margin) || margin <= 0) {
     throw new Error('Cannot calculate live risk from invalid trade margin.');
   }

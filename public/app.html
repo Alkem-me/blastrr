@@ -453,6 +453,11 @@
                             <button id="order-buy-button" class="btn-buy" onclick="executeTrade('BUY')">Execute Buy / Long</button>
                             <button id="order-sell-button" class="btn-sell" onclick="executeTrade('SELL')">Execute Sell / Short</button>
                         </div>
+                        <div id="limit-order-preview-actions" class="limit-order-preview-actions" hidden>
+                            <p id="limit-order-preview-status" role="status">Review the chart preview before placing this limit order.</p>
+                            <button id="confirm-limit-order" type="button" class="limit-order-confirm-button" onclick="confirmLimitOrder()">Place Limit Order</button>
+                            <button type="button" class="limit-order-cancel-button" onclick="clearLimitOrderPreview()">Cancel preview</button>
+                        </div>
                         <p id="trade-feedback" class="trade-feedback" role="status" aria-live="polite"></p>
                     </div>
                 </div>
@@ -1505,6 +1510,7 @@
     <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
     <script src="/js/chartIndicators.js?v=20261115-multi-account-checkout" defer></script>
     <script src="https://unpkg.com/@solana/web3.js@1.98.4/lib/index.iife.min.js" defer></script>
+    <script src="/js/tradeOverlayRules.js?v=20261201-trade-drag" defer></script>
     <script src="/js/app.js?v=20261201-trading-controls" defer></script>
 </body>
 </html>

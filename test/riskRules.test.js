@@ -99,6 +99,23 @@ test('live unrealized losses reduce account equity and trigger DLL before MLL', 
   assert.equal(getRiskBreach({ ...account, risk_balance: liveRiskBalance }, plan, 0).reason, 'DLL');
 });
 
+test('partial netting values live PnL and reserved margin using remaining fill size', () => {
+  const account = { current_balance: 900, current_equity: 1000 };
+  const trade = {
+    status: 'OPEN',
+    symbol: 'BTC/USDT',
+    side: 'BUY',
+    entry_price: 100,
+    units: 10,
+    size_usd: 200,
+    remaining_units: 4,
+    remaining_size_usd: 80
+  };
+  assert.equal(calculateUnrealizedPnl(trade, 110), 40);
+  assert.equal(getTradeMargin(trade), 80);
+  assert.equal(getLiveRiskBalance(account, [trade], new Map([['BTC/USDT', 110]])), 1020);
+});
+
 test('50x trade PnL matches the reported BTC movement after accounting for different entries', () => {
   const spotEntry = 81319;
   const spotUnits = 100000 / spotEntry;

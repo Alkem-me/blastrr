@@ -21,7 +21,15 @@ test('trade schema and migrations include all stop-loss mode fields', () => {
   assert.match(tradesTable, /sl_tp_mode TEXT NOT NULL DEFAULT 'price'/);
   assert.match(tradesTable, /sl_amount REAL/);
   assert.match(tradesTable, /tp_amount REAL/);
+  assert.match(tradesTable, /cancel_reason TEXT/);
+  assert.match(tradesTable, /remaining_units REAL/);
+  assert.match(tradesTable, /remaining_size_usd REAL/);
   assert.match(databaseJs, /\['sl_tp_mode', "TEXT NOT NULL DEFAULT 'price'"\]/);
   assert.match(databaseJs, /\['sl_amount', 'REAL'\]/);
   assert.match(databaseJs, /\['tp_amount', 'REAL'\]/);
+  assert.match(databaseJs, /\['cancel_reason', 'TEXT'\]/);
+  assert.match(databaseJs, /\['remaining_units', 'REAL'\]/);
+  assert.match(databaseJs, /\['remaining_size_usd', 'REAL'\]/);
+  assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS trade_copy_actions/);
+  assert.match(databaseJs, /CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_copy_action_id/);
 });

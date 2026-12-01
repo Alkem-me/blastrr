@@ -54,8 +54,25 @@ test('triggered limits and protective stops are monitored by the server', () => 
   assert.match(executeRoute, /res\.once\('close', releaseAccountTradeRequest\)/);
   const tradeExecutor = serverJs.slice(serverJs.indexOf('function executeTradeForAccount'), serverJs.indexOf("app.post('/api/trades/execute'"));
   assert.match(tradeExecutor, /const requestedMargin = Number\(margin_used\)/);
-  assert.match(tradeExecutor, /UPDATE accounts SET current_balance = current_balance - \?[\s\S]*?\[margin, accountId, margin, accountId\]/);
+  assert.match(tradeExecutor, /const reserveAndInsert = reserveMargin =>/);
+  assert.match(tradeExecutor, /UPDATE accounts SET current_balance = current_balance - \?[\s\S]*?\[reserveMargin, accountId, reserveMargin, reserveMargin, accountId\]/);
   const closeTrade = serverJs.slice(serverJs.indexOf('function closeTradeForWallet'), serverJs.indexOf("app.post('/api/trades/close'"));
   assert.match(closeTrade, /WHERE id = \? AND status = \?/);
   assert.match(closeTrade, /riskBreachSettled[\s\S]*?risk_breach_settled/);
+});
+
+test('limit fills preserve units, recalculate amount exits, and expose cancellation reasons', () => {
+  const fill = serverJs.slice(serverJs.indexOf('function settlePendingLimitOrder'), serverJs.indexOf('function checkPendingLimitOrders'));
+  const activeTrades = serverJs.slice(serverJs.indexOf("app.get('/api/trades/active'"), serverJs.indexOf("app.get('/api/forex/candles'"));
+  const loadTrades = appJs.slice(appJs.indexOf('async function loadOpenTrades'), appJs.indexOf('function updateDisplayedOpenTradePnls'));
+
+  assert.match(fill, /let units = Number\(trade\.units\)/);
+  assert.match(fill, /mode: 'amount'/);
+  assert.match(fill, /cancel_reason = \?/);
+  assert.match(activeTrades, /cancelled_orders/);
+  assert.match(activeTrades, /cancel_reason IS NOT NULL/);
+  assert.match(loadTrades, /if \(!res\.ok\)/);
+  assert.match(loadTrades, /Unable to load trades/);
+  assert.match(appJs, /function notifyCancelledLimitOrders/);
+  assert.match(appJs, /limit order cancelled:/);
 });

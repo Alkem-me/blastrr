@@ -181,7 +181,7 @@ function resolveForexStopTargetPrices({
   const pip = Number(pipSize);
   if (![entry, positionUnits, conversion, pip].every(Number.isFinite) ||
       entry <= 0 || positionUnits <= 0 || conversion <= 0 || pip <= 0 ||
-      !['BUY', 'SELL'].includes(side) || !['pips', 'amount'].includes(mode)) {
+      !['BUY', 'SELL'].includes(side) || !['pips', 'amount', 'price'].includes(mode)) {
     throw new Error('Forex entry price, size, side, or stop mode is invalid.');
   }
 
@@ -196,7 +196,7 @@ function resolveForexStopTargetPrices({
     }
     stopLoss = stopPips == null ? null : entry - direction * stopPips * pip;
     takeProfit = targetPips == null ? null : entry + direction * targetPips * pip;
-  } else {
+  } else if (mode === 'amount') {
     const loss = slAmount == null ? null : Number(slAmount);
     const profit = tpAmount == null ? null : Number(tpAmount);
     if ([loss, profit].some(value => value != null && (!Number.isFinite(value) || value <= 0))) {
@@ -205,11 +205,14 @@ function resolveForexStopTargetPrices({
     const usdPerPriceUnit = positionUnits * conversion;
     stopLoss = loss == null ? null : entry - direction * loss / usdPerPriceUnit;
     takeProfit = profit == null ? null : entry + direction * profit / usdPerPriceUnit;
+  } else {
+    stopLoss = sl == null ? null : Number(sl);
+    takeProfit = tp == null ? null : Number(tp);
   }
 
   if ((stopLoss != null && (!Number.isFinite(stopLoss) || stopLoss <= 0)) ||
       (takeProfit != null && (!Number.isFinite(takeProfit) || takeProfit <= 0))) {
-    throw new Error('Stop loss amount is too large for this position.');
+    throw new Error('SL/TP amounts must resolve to positive, finite trigger prices.');
   }
   return { sl: stopLoss, tp: takeProfit };
 }

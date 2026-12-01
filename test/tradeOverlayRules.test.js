@@ -1,0 +1,41 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { buildTradeUpdatePayload } = require('../public/js/tradeOverlayRules');
+const appHtml = fs.readFileSync('public/app.html', 'utf8');
+
+test('trade overlay edit rules load before the terminal application', () => {
+  assert.ok(appHtml.indexOf('/js/tradeOverlayRules.js') < appHtml.indexOf('/js/app.js'));
+});
+
+test('dragging a pending entry updates only its trigger price', () => {
+  assert.deepEqual(buildTradeUpdatePayload('trade-1', 'trigger_price', 102.5), {
+    trade_id: 'trade-1',
+    trigger_price: 102.5
+  });
+});
+
+test('dragging a protection level switches to explicit price mode', () => {
+  assert.deepEqual(buildTradeUpdatePayload('trade-2', 'sl', 98.25), {
+    trade_id: 'trade-2',
+    sl_tp_mode: 'price',
+    sl: 98.25
+  });
+  assert.deepEqual(buildTradeUpdatePayload('trade-2', 'tp', 106), {
+    trade_id: 'trade-2',
+    sl_tp_mode: 'price',
+    tp: 106
+  });
+});
+
+test('trade chart edits reject invalid identities, fields, and prices', () => {
+  for (const [tradeId, field, price] of [
+    ['', 'sl', 100],
+    ['trade-1', 'entry', 100],
+    ['trade-1', 'tp', 0],
+    ['trade-1', 'sl', Number.NaN],
+    ['trade-1', 'tp', Infinity]
+  ]) {
+    assert.throws(() => buildTradeUpdatePayload(tradeId, field, price), /invalid/i);
+  }
+});
