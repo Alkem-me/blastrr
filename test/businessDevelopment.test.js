@@ -32,6 +32,8 @@ test('BD officers see effective referral rates without commission write access',
 });
 
 test('staff wallets are not IP-restricted and shared staff/trader IPs only alert admins', () => {
+  assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS staff_ip_security_settings/);
+  assert.match(databaseJs, /alerts_enabled INTEGER NOT NULL DEFAULT 1/);
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS staff_work_ips/);
   assert.doesNotMatch(serverJs, /function enforceStaffWorkIp\(/);
   assert.doesNotMatch(serverJs, /enforceStaffWorkIpAtLogin/);
@@ -43,7 +45,11 @@ test('staff wallets are not IP-restricted and shared staff/trader IPs only alert
   assert.match(serverJs, /STAFF_TRADER_IP_OVERLAP/);
   assert.match(serverJs, /No automatic action was taken/);
   assert.match(serverJs, /app\.get\('\/api\/admin\/staff-ip-alerts', requireWalletSession, requireAdminSession/);
-  assert.match(appHtml, /These alerts are informational only; no automatic restriction is applied/);
+  assert.match(serverJs, /app\.post\('\/api\/admin\/staff-ip-alerts\/settings', requireWalletSession, requireAdminSession/);
+  assert.match(serverJs, /if \(Number\(settings\?\.alerts_enabled\) !== 1\) return callback\(null\)/);
+  assert.match(appHtml, /id="admin-staff-ip-security-enabled"/);
+  assert.match(appJs, /\/api\/admin\/staff-ip-alerts\/settings/);
+  assert.match(appHtml, /This setting never blocks sign-ins or takes other automatic action/);
   assert.match(appJs, /loadAdminStaffIpAlerts\(\)/);
   assert.match(appJs, /adminStaffIpAlertsLoaded = false/);
 });

@@ -186,7 +186,7 @@ test('pack openings spend points once, respect global caps, and issue wallet-bou
   assert.match(appHtml, /data-battlepass-tab="shop"/);
   assert.match(appHtml, /data-battlepass-tab="vault"/);
   assert.match(appJs, /role="status">Out of stock/);
-  assert.match(serverJs, /FROM admin_notifications n[\s\S]*?n\.event_type IN \('REWARD_PACK_OUT_OF_STOCK', 'STAFF_TRADER_IP_OVERLAP'\)/);
+  assert.match(serverJs, /FROM admin_notifications n WHERE n\.event_type = 'REWARD_PACK_OUT_OF_STOCK'/);
   assert.match(appJs, /case 'REWARD_PACK_OUT_OF_STOCK'/);
 });
 

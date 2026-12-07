@@ -1559,65 +1559,73 @@ function areWalletAddressesEqual(first, second) {
 
 function recordStaffTraderIpOverlap(wallet, ipAddress, callback) {
   if (!ipAddress || ipAddress === 'unknown') return callback(null);
-  getWalletActivityClassification(wallet, (classificationErr, classification) => {
-    if (classificationErr) return callback(classificationErr);
-    if (classification?.is_admin || (!classification?.is_staff && !classification?.is_trader)) return callback(null);
-    db.all(
-      `SELECT wallet_address FROM user_login_ip_events
-       WHERE ip_address = ?
-       GROUP BY wallet_address
-       ORDER BY MAX(id) DESC LIMIT 100`,
-      [ipAddress],
-      (walletsErr, rows) => {
-        if (walletsErr) return callback(walletsErr);
-        const peers = (rows || []).map(row => row.wallet_address)
-          .filter(peerWallet => !areWalletAddressesEqual(peerWallet, wallet));
-        const overlaps = [];
-        let index = 0;
-        const inspectNext = () => {
-          if (index >= peers.length) return saveNext();
-          const peerWallet = peers[index++];
-          getWalletActivityClassification(peerWallet, (peerErr, peer) => {
-            if (peerErr) return callback(peerErr);
-            if (peer?.is_admin) return inspectNext();
-            if (classification.is_staff && peer?.is_trader && !peer?.is_staff) {
-              overlaps.push({ staffWallet: wallet, traderWallet: peerWallet });
-            } else if (!classification.is_staff && classification.is_trader && peer?.is_staff) {
-              overlaps.push({ staffWallet: peerWallet, traderWallet: wallet });
+  db.get(
+    'SELECT alerts_enabled FROM staff_ip_security_settings WHERE id = 1',
+    [],
+    (settingsErr, settings) => {
+      if (settingsErr) return callback(settingsErr);
+      if (Number(settings?.alerts_enabled) !== 1) return callback(null);
+      getWalletActivityClassification(wallet, (classificationErr, classification) => {
+        if (classificationErr) return callback(classificationErr);
+        if (classification?.is_admin || (!classification?.is_staff && !classification?.is_trader)) return callback(null);
+        db.all(
+            `SELECT wallet_address FROM user_login_ip_events
+             WHERE ip_address = ?
+             GROUP BY wallet_address
+             ORDER BY MAX(id) DESC LIMIT 100`,
+            [ipAddress],
+            (walletsErr, rows) => {
+              if (walletsErr) return callback(walletsErr);
+              const peers = (rows || []).map(row => row.wallet_address)
+                .filter(peerWallet => !areWalletAddressesEqual(peerWallet, wallet));
+              const overlaps = [];
+              let index = 0;
+              const inspectNext = () => {
+                if (index >= peers.length) return saveNext();
+                const peerWallet = peers[index++];
+                getWalletActivityClassification(peerWallet, (peerErr, peer) => {
+                  if (peerErr) return callback(peerErr);
+                  if (peer?.is_admin) return inspectNext();
+                  if (classification.is_staff && peer?.is_trader && !peer?.is_staff) {
+                    overlaps.push({ staffWallet: wallet, traderWallet: peerWallet });
+                  } else if (!classification.is_staff && classification.is_trader && peer?.is_staff) {
+                    overlaps.push({ staffWallet: peerWallet, traderWallet: wallet });
+                  }
+                  inspectNext();
+                });
+              };
+              let saved = 0;
+              const saveNext = () => {
+                if (saved >= overlaps.length) return callback(null);
+                const overlap = overlaps[saved++];
+                const day = new Date().toISOString().slice(0, 10);
+                const staffWalletKey = getWalletType(overlap.staffWallet) === 'SOLANA'
+                  ? overlap.staffWallet
+                  : overlap.staffWallet.toLowerCase();
+                const traderWalletKey = getWalletType(overlap.traderWallet) === 'SOLANA'
+                  ? overlap.traderWallet
+                  : overlap.traderWallet.toLowerCase();
+                const ipHash = crypto.createHash('sha256').update(ipAddress).digest('hex');
+                const eventKey = `staff-trader-ip-overlap:${day}:${crypto.createHash('sha256')
+                  .update(`${staffWalletKey}\0${traderWalletKey}\0${ipHash}`).digest('hex')}`;
+                const message = `Shared IP alert: staff wallet ${overlap.staffWallet} and trader wallet ${overlap.traderWallet} signed in from ${ipAddress}. No automatic action was taken.`;
+                db.run(
+                  `INSERT OR IGNORE INTO admin_notifications (event_key, event_type, message, metadata_json)
+                   VALUES (?, 'STAFF_TRADER_IP_OVERLAP', ?, ?)`,
+                  [eventKey, message, JSON.stringify({
+                    staff_wallet: overlap.staffWallet,
+                    trader_wallet: overlap.traderWallet,
+                    ip_address: ipAddress
+                  })],
+                  insertErr => insertErr ? callback(insertErr) : saveNext()
+                );
+              };
+              inspectNext();
             }
-            inspectNext();
-          });
-        };
-        let saved = 0;
-        const saveNext = () => {
-          if (saved >= overlaps.length) return callback(null);
-          const overlap = overlaps[saved++];
-          const day = new Date().toISOString().slice(0, 10);
-          const staffWalletKey = getWalletType(overlap.staffWallet) === 'SOLANA'
-            ? overlap.staffWallet
-            : overlap.staffWallet.toLowerCase();
-          const traderWalletKey = getWalletType(overlap.traderWallet) === 'SOLANA'
-            ? overlap.traderWallet
-            : overlap.traderWallet.toLowerCase();
-          const ipHash = crypto.createHash('sha256').update(ipAddress).digest('hex');
-          const eventKey = `staff-trader-ip-overlap:${day}:${crypto.createHash('sha256')
-            .update(`${staffWalletKey}\0${traderWalletKey}\0${ipHash}`).digest('hex')}`;
-          const message = `Shared IP alert: staff wallet ${overlap.staffWallet} and trader wallet ${overlap.traderWallet} signed in from ${ipAddress}. No automatic action was taken.`;
-          db.run(
-            `INSERT OR IGNORE INTO admin_notifications (event_key, event_type, message, metadata_json)
-             VALUES (?, 'STAFF_TRADER_IP_OVERLAP', ?, ?)`,
-            [eventKey, message, JSON.stringify({
-              staff_wallet: overlap.staffWallet,
-              trader_wallet: overlap.traderWallet,
-              ip_address: ipAddress
-            })],
-            insertErr => insertErr ? callback(insertErr) : saveNext()
-          );
-        };
-        inspectNext();
-      }
-    );
-  });
+        );
+      });
+    }
+  );
 }
 
 function cleanupExpiredLoginIpEvents() {
@@ -5793,8 +5801,7 @@ app.get('/api/admin/operations/dashboard', requireWalletSession, requireAdminSes
                                 '' AS wallet_address, '' AS username, NULL AS tx_hash, NULL AS chain_id,
                                 0 AS amount_usdt, NULL AS payment_asset, 1 AS quantity,
                                 n.message AS plan_name, NULL AS account_id, NULL AS status, NULL AS withdrawal_type
-                         FROM admin_notifications n
-                         WHERE n.event_type IN ('REWARD_PACK_OUT_OF_STOCK', 'STAFF_TRADER_IP_OVERLAP')
+                         FROM admin_notifications n WHERE n.event_type = 'REWARD_PACK_OUT_OF_STOCK'
                          ORDER BY occurred_at DESC LIMIT 50`,
                         [],
                         (eventErr, events) => {
@@ -7460,14 +7467,40 @@ app.post('/api/admin/business-development/assignments', sensitiveLimiter, requir
 });
 
 app.get('/api/admin/staff-ip-alerts', requireWalletSession, requireAdminSession, (req, res) => {
-  db.all(
-    `SELECT event_key, message, created_at
-     FROM admin_notifications WHERE event_type = 'STAFF_TRADER_IP_OVERLAP'
-     ORDER BY created_at DESC LIMIT 100`,
+  db.get(
+    'SELECT alerts_enabled FROM staff_ip_security_settings WHERE id = 1',
     [],
-    (err, alerts) => {
-      if (err) return res.status(500).json({ error: 'Unable to load shared staff/trader IP alerts.' });
-      res.json({ alerts: alerts || [] });
+    (settingsErr, settings) => {
+      if (settingsErr) return res.status(500).json({ error: 'Unable to load staff IP security settings.' });
+      if (!settings) return res.status(500).json({ error: 'Staff IP security settings are unavailable.' });
+      db.all(
+        `SELECT event_key, message, created_at
+         FROM admin_notifications WHERE event_type = 'STAFF_TRADER_IP_OVERLAP'
+         ORDER BY created_at DESC LIMIT 100`,
+        [],
+        (alertsErr, alerts) => {
+          if (alertsErr) return res.status(500).json({ error: 'Unable to load shared staff/trader IP alerts.' });
+          res.json({ enabled: Number(settings.alerts_enabled) === 1, alerts: alerts || [] });
+        }
+      );
+    }
+  );
+});
+
+app.post('/api/admin/staff-ip-alerts/settings', requireWalletSession, requireAdminSession, (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether staff shared-IP alert monitoring is enabled.' });
+  }
+  const enabled = req.body.enabled ? 1 : 0;
+  db.run(
+    `UPDATE staff_ip_security_settings
+     SET alerts_enabled = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+     WHERE id = 1`,
+    [enabled, req.walletAddress],
+    function(updateErr) {
+      if (updateErr) return res.status(500).json({ error: 'Unable to update staff IP security settings.' });
+      if (this.changes !== 1) return res.status(500).json({ error: 'Staff IP security settings are unavailable.' });
+      res.json({ success: true, enabled: Boolean(enabled) });
     }
   );
 });
