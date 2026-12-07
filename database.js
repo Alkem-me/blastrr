@@ -963,6 +963,16 @@ function initTables() {
       read_at DATETIME
     )`);
 
+    db.run(`CREATE TABLE IF NOT EXISTS staff_ip_security_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      alerts_enabled INTEGER NOT NULL DEFAULT 1 CHECK(alerts_enabled IN (0, 1)),
+      updated_by TEXT,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(
+      `INSERT OR IGNORE INTO staff_ip_security_settings (id, alerts_enabled) VALUES (1, 1)`
+    );
+
     db.run(`CREATE TABLE IF NOT EXISTS daily_account_summaries (
       account_id TEXT NOT NULL,
       day TEXT NOT NULL,

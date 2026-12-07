@@ -133,6 +133,7 @@ let connectedWallet = null;
         let adminOperationsLoaded = false;
         let adminStaffIpAlertsPollInFlight = false;
         let adminStaffIpAlertsLoaded = false;
+        let adminStaffIpSecuritySettingsDirty = false;
         let dashboardInitialized = false;
         let dashboardAuthenticated = false;
         let disclaimerGateMode = 'login';
@@ -9948,6 +9949,17 @@ let connectedWallet = null;
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load shared-IP alerts.');
                 if (!currentWalletIsAdmin || !dashboardAuthenticated) return;
+                const enabledInput = document.getElementById('admin-staff-ip-security-enabled');
+                if (enabledInput) enabledInput.disabled = false;
+                if (enabledInput && !adminStaffIpSecuritySettingsDirty) {
+                    enabledInput.checked = Boolean(data.enabled);
+                }
+                const status = document.getElementById('admin-staff-ip-security-feedback');
+                if (status && !adminStaffIpSecuritySettingsDirty) {
+                    status.textContent = data.enabled
+                        ? 'Shared-IP monitoring is enabled. No automatic restrictions are applied.'
+                        : 'Shared-IP monitoring is disabled. No new alerts will be generated.';
+                }
                 const alerts = Array.isArray(data.alerts) ? data.alerts : [];
                 const container = document.getElementById('admin-staff-ip-alerts');
                 if (container) {
@@ -9980,7 +9992,8 @@ let connectedWallet = null;
                 const newAlerts = alerts.filter(alert => {
                     const eventId = `admin-notification:${alert.event_key}`;
                     const createdAt = Date.parse(String(alert.created_at || '').replace(' ', 'T') + 'Z');
-                    return !seen.has(eventId) && (!initialLoad || (Number.isFinite(createdAt) && createdAt >= cutoff));
+                    return Boolean(data.enabled) && !seen.has(eventId) &&
+                        (!initialLoad || (Number.isFinite(createdAt) && createdAt >= cutoff));
                 });
                 alerts.forEach(alert => {
                     const eventId = `admin-notification:${alert.event_key}`;
@@ -10073,6 +10086,46 @@ let connectedWallet = null;
         }
 
         function attachAdminBusinessDevelopmentHandlers() {
+            const staffIpSecurityForm = document.getElementById('admin-staff-ip-security-form');
+            const staffIpSecurityInput = document.getElementById('admin-staff-ip-security-enabled');
+            const staffIpSecurityFeedback = document.getElementById('admin-staff-ip-security-feedback');
+            if (staffIpSecurityInput && staffIpSecurityInput.dataset.listenerAttached !== 'true') {
+                staffIpSecurityInput.dataset.listenerAttached = 'true';
+                staffIpSecurityInput.addEventListener('change', () => {
+                    adminStaffIpSecuritySettingsDirty = true;
+                });
+            }
+            if (staffIpSecurityForm && staffIpSecurityForm.dataset.listenerAttached !== 'true') {
+                staffIpSecurityForm.dataset.listenerAttached = 'true';
+                staffIpSecurityForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const submitButton = staffIpSecurityForm.querySelector('button[type="submit"]');
+                    if (submitButton) submitButton.disabled = true;
+                    if (staffIpSecurityInput) staffIpSecurityInput.disabled = true;
+                    if (staffIpSecurityFeedback) staffIpSecurityFeedback.textContent = 'Saving setting…';
+                    try {
+                        const response = await walletFetch('/api/admin/staff-ip-alerts/settings', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ enabled: Boolean(staffIpSecurityInput?.checked) })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to save staff IP security settings.');
+                        adminStaffIpSecuritySettingsDirty = false;
+                        if (staffIpSecurityFeedback) {
+                            staffIpSecurityFeedback.textContent = data.enabled
+                                ? 'Shared-IP monitoring is enabled. No automatic restrictions are applied.'
+                                : 'Shared-IP monitoring is disabled. No new alerts will be generated.';
+                        }
+                        await loadAdminStaffIpAlerts();
+                    } catch (error) {
+                        if (staffIpSecurityFeedback) staffIpSecurityFeedback.textContent = error.message;
+                    } finally {
+                        if (submitButton) submitButton.disabled = false;
+                        if (staffIpSecurityInput) staffIpSecurityInput.disabled = false;
+                    }
+                });
+            }
             const assignmentForm = document.getElementById('admin-bd-assignment-form');
             if (assignmentForm && assignmentForm.dataset.listenerAttached !== 'true') {
                 assignmentForm.dataset.listenerAttached = 'true';

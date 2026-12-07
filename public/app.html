@@ -1532,8 +1532,14 @@
                     <div id="admin-bd-creators-list" class="support-card-list"><p class="account-chart-empty">Loading creator assignments…</p></div>
                 </div>
                 <div class="card">
-                    <div class="card-title">Shared staff and trader IP alerts</div>
-                    <p class="support-note">Admins are notified when an assigned staff wallet and a trader wallet sign in from the same IP. These alerts are informational only; no automatic restriction is applied.</p>
+                    <div class="card-title">Staff IP security</div>
+                    <p class="support-note">Enable shared-IP monitoring to alert admins when a staff wallet and trader wallet sign in from the same IP. This setting never blocks sign-ins or takes other automatic action.</p>
+                    <form id="admin-staff-ip-security-form" class="admin-search-form">
+                        <label class="admin-plan-active"><input type="checkbox" id="admin-staff-ip-security-enabled" disabled> Enable shared-IP alert monitoring</label>
+                        <button class="btn-wallet" type="submit">Save setting</button>
+                    </form>
+                    <p id="admin-staff-ip-security-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                    <h3>Shared staff and trader IP alerts</h3>
                     <div id="admin-staff-ip-alerts" class="support-card-list"><p class="account-chart-empty">Loading shared-IP alerts…</p></div>
                 </div>
                 <div class="card">
