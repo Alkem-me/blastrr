@@ -28,6 +28,8 @@ function initTables() {
       admin_suspend_reason TEXT,
       admin_suspended_by TEXT,
       admin_suspended_at DATETIME,
+      x_handle TEXT,
+      cash_balance_cents INTEGER NOT NULL DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
@@ -159,6 +161,13 @@ function initTables() {
       max_single_day_profit_pct REAL DEFAULT 40.0,
       active INTEGER DEFAULT 1
     )`);
+    db.run(
+      `INSERT INTO plans
+       (id, name, base_price_usdt, price_usdt, simulated_capital, profit_target,
+        max_drawdown_pct, daily_loss_pct, max_single_day_profit_pct, active)
+       SELECT 0, 'Standard Demo', 0, 0, 100000, 0, 0, 0, 0, 0
+       WHERE NOT EXISTS (SELECT 1 FROM plans WHERE id = 0)`
+    );
 
     db.run(`CREATE TABLE IF NOT EXISTS admins (
       wallet_address TEXT PRIMARY KEY,
@@ -520,6 +529,8 @@ function initTables() {
       id TEXT PRIMARY KEY,
       wallet_address TEXT,
       plan_id INTEGER,
+      account_type TEXT NOT NULL DEFAULT 'STANDARD',
+      expires_at INTEGER,
       initial_balance REAL,
       current_balance REAL,
       current_equity REAL,
@@ -536,6 +547,31 @@ function initTables() {
       FOREIGN KEY(wallet_address) REFERENCES users(wallet_address),
       FOREIGN KEY(plan_id) REFERENCES plans(id)
     )`);
+
+    db.run(`CREATE TABLE IF NOT EXISTS demo_account_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+      expiry_days INTEGER NOT NULL DEFAULT 7 CHECK(expiry_days BETWEEN 1 AND 365),
+      initial_balance REAL NOT NULL DEFAULT 100000 CHECK(initial_balance > 0),
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(
+      'INSERT OR IGNORE INTO demo_account_settings (id, enabled, expiry_days, initial_balance) VALUES (1, 1, 7, 100000)'
+    );
+    db.run(`CREATE TABLE IF NOT EXISTS user_cash_balance_ledger (
+      id TEXT PRIMARY KEY,
+      wallet_address TEXT NOT NULL,
+      entry_type TEXT NOT NULL CHECK(entry_type IN (
+        'ADMIN_CREDIT', 'ADMIN_DEBIT', 'ACCOUNT_PURCHASE', 'WITHDRAWAL_REQUEST', 'WITHDRAWAL_REFUND'
+      )),
+      delta_cents INTEGER NOT NULL,
+      balance_after_cents INTEGER NOT NULL,
+      reference_id TEXT,
+      description TEXT,
+      admin_wallet TEXT,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_user_cash_balance_ledger_wallet_created ON user_cash_balance_ledger(wallet_address, created_at DESC)');
 
     db.run(`CREATE TABLE IF NOT EXISTS trades (
       id TEXT PRIMARY KEY,
@@ -1324,10 +1360,15 @@ function initTables() {
         ['admin_suspend_reason', 'TEXT'],
         ['admin_suspended_by', 'TEXT'],
         ['admin_suspended_at', 'DATETIME'],
-        ['leaderboard_hidden', 'INTEGER NOT NULL DEFAULT 0']
+        ['leaderboard_hidden', 'INTEGER NOT NULL DEFAULT 0'],
+        ['x_handle', 'TEXT'],
+        ['cash_balance_cents', 'INTEGER NOT NULL DEFAULT 0']
       ].filter(([name]) => !existing.has(name));
       const addNextColumn = index => {
         if (index >= additions.length) {
+          db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_x_handle_unique ON users(LOWER(x_handle)) WHERE x_handle IS NOT NULL AND x_handle != \'\'', indexErr => {
+            if (indexErr) console.error('Unable to enforce unique X handles', indexErr.message);
+          });
           db.run('CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)');
           db.run(
             `UPDATE users
@@ -1525,13 +1566,26 @@ function initTables() {
         ['permanent_lock', 'INTEGER DEFAULT 0'],
         ['admin_frozen', 'INTEGER DEFAULT 0'],
         ['admin_freeze_reason', 'TEXT'],
-        ['risk_day', 'TEXT']
+        ['risk_day', 'TEXT'],
+        ['account_type', "TEXT NOT NULL DEFAULT 'STANDARD'"],
+        ['expires_at', 'INTEGER']
       ].filter(([name]) => !existing.has(name));
-      for (const [name, type] of additions) {
-        db.run(`ALTER TABLE accounts ADD COLUMN ${name} ${type}`, (alterErr) => {
-          if (alterErr) console.error(`Unable to add accounts.${name}`, alterErr.message);
+      const addNextColumn = index => {
+        if (index >= additions.length) {
+          db.run("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_one_demo_per_wallet ON accounts(LOWER(wallet_address)) WHERE account_type = 'DEMO'");
+          db.run('CREATE INDEX IF NOT EXISTS idx_accounts_type_expiry ON accounts(account_type, expires_at)');
+          return;
+        }
+        const [name, type] = additions[index];
+        db.run(`ALTER TABLE accounts ADD COLUMN ${name} ${type}`, alterErr => {
+          if (alterErr) {
+            console.error(`Unable to add accounts.${name}`, alterErr.message);
+            return;
+          }
+          addNextColumn(index + 1);
         });
-      }
+      };
+      addNextColumn(0);
     });
 
     db.all("PRAGMA table_info(plans)", (err, columns) => {
