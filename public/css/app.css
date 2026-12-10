@@ -1207,6 +1207,9 @@
         .leaderboard-card-actions .battlepass-task-action { min-height: 32px; margin: 0; padding: 0 10px; white-space: nowrap; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
         .profile-primary-card { display: grid; gap: 12px; padding: clamp(16px, 2.2vw, 26px); border-color: rgba(203, 213, 225, 0.11); border-radius: 19px; background: linear-gradient(145deg, rgba(12, 8, 18, 0.99), rgba(6, 4, 10, 0.99)); }
+        .account-onboarding-notice { margin: 0 0 14px; border-color: rgba(192, 132, 252, 0.28); }
+        .account-onboarding-notice strong { color: #d8b4fe; }
+        .account-onboarding-notice p { margin: 8px 0 0; color: #cbd5e1; line-height: 1.6; }
         .profile-primary-card > .card-title { margin-bottom: 2px; }
         .profile-setup-card, .profile-display-card { padding: 16px; border: 1px solid rgba(203, 213, 225, 0.095); border-radius: 13px; background: rgba(4, 3, 7, 0.82); }
         .profile-setup-card > p { color: #a5aab3 !important; }

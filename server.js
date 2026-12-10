@@ -318,7 +318,13 @@ function seedPlans() {
         if (taskErr) return console.error('Unable to initialize plan purchase tasks:', taskErr.message);
         initializeBattlePassPacks(packErr => {
           if (packErr) return;
-          console.log(`Initialized missing plans and Battle Pass reward packs from config/plans.json.`);
+          issueDemoAccountsForAllKnownWallets(demoErr => {
+            if (demoErr) {
+              console.error('Unable to issue demo accounts to existing wallets:', demoErr.message);
+              return;
+            }
+            console.log(`Initialized missing plans and Battle Pass reward packs from config/plans.json.`);
+          });
         });
       }, true);
     }
@@ -414,46 +420,60 @@ function ensureDemoAccount(walletAddress, callback) {
     if (settingsErr) return callback(settingsErr);
     if (!settings || Number(settings.enabled) !== 1) return callback(null, false);
     db.get(
-      `SELECT 1 FROM users
-       WHERE LOWER(wallet_address) = LOWER(?) AND username IS NOT NULL AND discount_code IS NOT NULL`,
+      `SELECT 1 FROM accounts WHERE LOWER(wallet_address) = LOWER(?) AND account_type = 'DEMO'`,
       [walletAddress],
-      (profileErr, profile) => {
-        if (profileErr) return callback(profileErr);
-        if (!profile) return callback(null, false);
-        db.get(
-          `SELECT 1 FROM accounts WHERE LOWER(wallet_address) = LOWER(?) AND account_type = 'DEMO'`,
-          [walletAddress],
-          (existingErr, existing) => {
-            if (existingErr) return callback(existingErr);
-            if (existing) return callback(null, false);
-            const balance = Number(settings.initial_balance);
-            const expiryDays = Number(settings.expiry_days);
-            let expiresAt;
-            try {
-              expiresAt = getDemoExpiryTimestamp(Date.now(), expiryDays);
-            } catch (validationErr) {
-              return callback(validationErr);
-            }
-            const accountId = `demo_${crypto.randomBytes(12).toString('hex')}`;
-            db.run(
-              `INSERT INTO accounts
-               (id, wallet_address, plan_id, account_type, expires_at, initial_balance,
-                current_balance, current_equity, high_water_mark, daily_starting_balance, risk_day, status)
-               VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')`,
-              [
-                accountId, walletAddress, DEMO_ACCOUNT_TYPE, expiresAt,
-                balance, balance, balance, balance, balance, new Date().toISOString().slice(0, 10)
-              ],
-              function(insertErr) {
-                if (insertErr?.code === 'SQLITE_CONSTRAINT') return callback(null, false);
-                callback(insertErr, !insertErr);
-              }
-            );
+      (existingErr, existing) => {
+        if (existingErr) return callback(existingErr);
+        if (existing) return callback(null, false);
+        const balance = Number(settings.initial_balance);
+        const expiryDays = Number(settings.expiry_days);
+        let expiresAt;
+        try {
+          expiresAt = getDemoExpiryTimestamp(Date.now(), expiryDays);
+        } catch (validationErr) {
+          return callback(validationErr);
+        }
+        const accountId = `demo_${crypto.randomBytes(12).toString('hex')}`;
+        db.run(
+          `INSERT INTO accounts
+           (id, wallet_address, plan_id, account_type, expires_at, initial_balance,
+            current_balance, current_equity, high_water_mark, daily_starting_balance, risk_day, status)
+           VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')`,
+          [
+            accountId, walletAddress, DEMO_ACCOUNT_TYPE, expiresAt,
+            balance, balance, balance, balance, balance, new Date().toISOString().slice(0, 10)
+          ],
+          function(insertErr) {
+            if (insertErr?.code === 'SQLITE_CONSTRAINT') return callback(null, false);
+            callback(insertErr, !insertErr);
           }
         );
       }
     );
   });
+}
+
+function issueDemoAccountsForAllKnownWallets(callback) {
+  db.all(
+    `SELECT wallet_address FROM users WHERE wallet_address IS NOT NULL
+     UNION
+     SELECT wallet_address FROM accounts WHERE wallet_address IS NOT NULL
+     ORDER BY wallet_address`,
+    [],
+    (walletsErr, wallets) => {
+      if (walletsErr) return callback(walletsErr);
+      let issued = 0;
+      const issueNext = index => {
+        if (index >= wallets.length) return callback(null, issued);
+        ensureDemoAccount(wallets[index].wallet_address, (issueErr, created) => {
+          if (issueErr) return callback(issueErr);
+          if (created) issued += 1;
+          issueNext(index + 1);
+        });
+      };
+      issueNext(0);
+    }
+  );
 }
 
 function deleteAllDemoAccounts(callback) {
@@ -1592,7 +1612,7 @@ function recordWalletLogin(wallet, ipAddress, callback) {
               if (lookupErr) return rollback(lookupErr);
               const isNewIp = previousLogin ? 0 : 1;
               db.get(
-                `SELECT wallet_address FROM users WHERE LOWER(wallet_address) = LOWER(?) LIMIT 1`,
+                `SELECT wallet_address, onboarding_complete FROM users WHERE LOWER(wallet_address) = LOWER(?) LIMIT 1`,
                 [wallet],
                 (identityErr, existingWallet) => {
                   if (identityErr) return rollback(identityErr);
@@ -1604,7 +1624,7 @@ function recordWalletLogin(wallet, ipAddress, callback) {
                     ));
                   }
                   db.run(
-                    'INSERT OR IGNORE INTO users (wallet_address) VALUES (?)',
+                    'INSERT OR IGNORE INTO users (wallet_address, onboarding_complete) VALUES (?, 0)',
                     [wallet],
                     userErr => {
                       if (userErr) return rollback(userErr);
@@ -1618,7 +1638,10 @@ function recordWalletLogin(wallet, ipAddress, callback) {
                             if (commitErr) return rollback(commitErr);
                             recordStaffTraderIpOverlap(wallet, ipAddress, alertErr => {
                               if (alertErr) console.error('Unable to check for shared staff/trader login IP:', alertErr.message);
-                              callback(null, { isNewIp });
+                              callback(null, {
+                                isNewIp,
+                                onboardingRequired: !existingWallet || Number(existingWallet.onboarding_complete) === 0
+                              });
                             });
                           });
                         }
@@ -2776,20 +2799,28 @@ app.post('/api/auth/wallet-session', sensitiveLimiter, requireTradeSignature, wa
       console.error('Unable to record wallet login IP:', loginErr.message);
       return res.status(500).json({ error: 'Unable to record login security details.' });
     }
-    registerWalletSession(db, { token, walletAddress: wallet, ipAddress, expiresAt }, (sessionErr, session) => {
-      if (sessionErr) {
-        if (sessionErr.code === 'SESSION_CAPACITY') {
-          return res.status(503).json({ error: 'Wallet sessions are temporarily unavailable.' });
-        }
-        console.error('Unable to persist wallet session:', sessionErr.message);
-        return res.status(500).json({ error: 'Unable to establish a wallet session.' });
+    ensureDemoAccount(wallet, (demoErr, demoAccountIssued) => {
+      if (demoErr) {
+        console.error('Unable to issue a demo account during wallet sign-in:', demoErr.message);
+        return res.status(500).json({ error: 'Unable to prepare your demo account. Please try signing in again.' });
       }
-      if (session.softLocked) disconnectMarketDataStreams(wallet);
-      res.json({
-        token,
-        expires_at: expiresAt,
-        new_ip: login.isNewIp,
-        wallet_soft_locked: session.softLocked
+      registerWalletSession(db, { token, walletAddress: wallet, ipAddress, expiresAt }, (sessionErr, session) => {
+        if (sessionErr) {
+          if (sessionErr.code === 'SESSION_CAPACITY') {
+            return res.status(503).json({ error: 'Wallet sessions are temporarily unavailable.' });
+          }
+          console.error('Unable to persist wallet session:', sessionErr.message);
+          return res.status(500).json({ error: 'Unable to establish a wallet session.' });
+        }
+        if (session.softLocked) disconnectMarketDataStreams(wallet);
+        res.json({
+          token,
+          expires_at: expiresAt,
+          new_ip: login.isNewIp,
+          wallet_soft_locked: session.softLocked,
+          demo_account_issued: Boolean(demoAccountIssued),
+          onboarding_required: login.onboardingRequired
+        });
       });
     });
   });
@@ -6315,11 +6346,12 @@ app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res
         }
 
         db.run(
-          `INSERT INTO users (wallet_address, username, discount_code, x_handle)
-           VALUES (?, ?, ?, ?)
+          `INSERT INTO users (wallet_address, username, discount_code, x_handle, onboarding_complete)
+           VALUES (?, ?, ?, ?, 1)
            ON CONFLICT(wallet_address) DO UPDATE SET
            username = excluded.username,
            discount_code = excluded.discount_code,
+           onboarding_complete = 1,
            x_handle = CASE WHEN ? = 1 THEN excluded.x_handle ELSE users.x_handle END`,
           [wallet, cleanUsername, cleanCode, xHandle, xHandleWasProvided ? 1 : 0],
           err2 => {
@@ -8125,34 +8157,17 @@ app.post('/api/admin/demo-accounts/settings', sensitiveLimiter, requireWalletSes
         [expiryDays],
         expiryErr => {
           if (expiryErr) return res.status(500).json({ error: 'Settings were saved, but existing demo expiry dates could not be updated.' });
-          db.all(
-            `SELECT wallet_address FROM users
-             WHERE username IS NOT NULL AND discount_code IS NOT NULL
-             ORDER BY created_at, wallet_address`,
-            [],
-            (usersErr, users) => {
-              if (usersErr) return res.status(500).json({ error: 'Settings were saved, but existing profiles could not be loaded.' });
-              let issued = 0;
-              const issueNext = index => {
-                if (index >= users.length) {
-                  return res.json({
-                    success: true,
-                    settings: { enabled: true, expiry_days: expiryDays, initial_balance: initialBalance },
-                    issued
-                  });
-                }
-                ensureDemoAccount(users[index].wallet_address, (issueErr, created) => {
-                  if (issueErr) {
-                    console.error('Unable to issue a demo account after enabling the feature:', issueErr.message);
-                    return res.status(500).json({ error: 'Demo accounts are enabled, but issuing accounts to existing profiles did not complete.' });
-                  }
-                  if (created) issued += 1;
-                  issueNext(index + 1);
-                });
-              };
-              issueNext(0);
+          issueDemoAccountsForAllKnownWallets((issueErr, issued) => {
+            if (issueErr) {
+              console.error('Unable to issue a demo account after enabling the feature:', issueErr.message);
+              return res.status(500).json({ error: 'Demo accounts are enabled, but issuing accounts to existing wallets did not complete.' });
             }
-          );
+            res.json({
+              success: true,
+              settings: { enabled: true, expiry_days: expiryDays, initial_balance: initialBalance },
+              issued
+            });
+          });
         }
       );
     }

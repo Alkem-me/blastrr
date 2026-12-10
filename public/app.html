@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="/css/app.css?v=20261201-chart-toolbar">
+    <link rel="stylesheet" href="/css/app.css?v=20261210-first-run-onboarding">
 </head>
 <body class="auth-locked trading-console-active">
     <section id="wallet-login-gate" class="wallet-login-gate" aria-labelledby="wallet-login-title">
@@ -953,6 +953,10 @@
                 <div><span class="battlepass-eyebrow">YOUR BLASTRR PROFILE</span><h1>Profile &amp; promos</h1></div>
                 <p class="support-note">Choose a tool to manage referrals, claim an account, apply as a creator, or get support.</p>
             </div>
+            <div id="account-onboarding-notice" class="card account-onboarding-notice" role="status" hidden>
+                <strong>Step 2 of 2: Complete your profile &amp; promo setup</strong>
+                <p>While demo accounts are enabled, a demo trading account is issued automatically. Set a username and unique promo code below; the X / Twitter handle is optional. Save your profile to finish setup and continue to trading.</p>
+            </div>
             <div class="admin-section-tabs profile-section-tabs dashboard-section-tabs app-section-tabs" role="tablist" aria-label="Profile tools">
                 <button id="profile-referrals-tab" class="admin-section-tab active" role="tab" aria-selected="true" aria-controls="profile-referrals-panel" onclick="switchProfileSection('profile-referrals-panel')">Referrals</button>
                 <button id="profile-promo-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="profile-promo-panel" onclick="switchProfileSection('profile-promo-panel')">Claim free account</button>
@@ -1841,6 +1845,6 @@
     <script src="/js/chartIndicators.js?v=20261115-multi-account-checkout" defer></script>
     <script src="https://unpkg.com/@solana/web3.js@1.98.4/lib/index.iife.min.js" defer></script>
     <script src="/js/tradeOverlayRules.js?v=20261201-trade-drag" defer></script>
-    <script src="/js/app.js?v=20261201-trading-controls" defer></script>
+    <script src="/js/app.js?v=20261210-first-run-onboarding" defer></script>
 </body>
 </html>

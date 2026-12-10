@@ -30,6 +30,7 @@ function initTables() {
       admin_suspended_at DATETIME,
       x_handle TEXT,
       cash_balance_cents INTEGER NOT NULL DEFAULT 0,
+      onboarding_complete INTEGER NOT NULL DEFAULT 1,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
@@ -1362,7 +1363,8 @@ function initTables() {
         ['admin_suspended_at', 'DATETIME'],
         ['leaderboard_hidden', 'INTEGER NOT NULL DEFAULT 0'],
         ['x_handle', 'TEXT'],
-        ['cash_balance_cents', 'INTEGER NOT NULL DEFAULT 0']
+        ['cash_balance_cents', 'INTEGER NOT NULL DEFAULT 0'],
+        ['onboarding_complete', 'INTEGER NOT NULL DEFAULT 1']
       ].filter(([name]) => !existing.has(name));
       const addNextColumn = index => {
         if (index >= additions.length) {
