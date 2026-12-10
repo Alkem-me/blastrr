@@ -8736,6 +8736,8 @@ let connectedWallet = null;
 
         async function loadBusinessDevelopmentWorkspace() {
             if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
+            attachBusinessDevelopmentFormHandlers();
+            attachBusinessDevelopmentCrmFilters();
             try {
                 const response = await walletFetch('/api/bd/workspace');
                 const data = await response.json();
@@ -8758,32 +8760,50 @@ let connectedWallet = null;
                         ? data.activity.map(event => `<article class="support-ticket-card"><strong>${escapeHTML(String(event.event_type).replaceAll('_', ' ').toLowerCase())}</strong><p class="support-ticket-meta">${escapeHTML(new Date(event.created_at).toLocaleString())}</p></article>`).join('')
                         : '<p class="account-chart-empty">No activity recorded yet.</p>';
                 }
-                await Promise.all([
-                    loadBusinessDevelopmentPlans(),
-                    loadBusinessDevelopmentCreators(),
-                    loadBusinessDevelopmentPromoRequests()
-                ]);
-                if (!businessDevelopmentHeartbeatTimer) {
-                    businessDevelopmentHeartbeatTimer = setInterval(async () => {
-                        if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
-                        try {
-                            await walletFetch('/api/bd/activity', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ event_type: 'HEARTBEAT' })
-                            });
-                        } catch (error) {
-                            console.error('Unable to record Business Development activity:', error);
-                        }
-                    }, 120000);
-                }
-                attachBusinessDevelopmentFormHandlers();
-                if (businessDevelopmentSelectedCreator) await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
             } catch (error) {
-                console.error(error);
-                const list = document.getElementById('bd-creators-list');
-                if (list) list.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                console.error('Unable to load Business Development workspace details:', error);
+                const feedback = document.getElementById('bd-presence-feedback');
+                if (feedback) feedback.textContent = `Workspace status could not be loaded: ${error.message}`;
+                const inviteLink = document.getElementById('bd-invite-link');
+                const copyButton = document.getElementById('bd-copy-invite-link');
+                if (inviteLink) inviteLink.value = '';
+                if (copyButton) copyButton.disabled = true;
+                const inviteFeedback = document.getElementById('bd-invite-feedback');
+                if (inviteFeedback) inviteFeedback.textContent = `Invitation link unavailable: ${error.message}`;
             }
+            const [plansResult, creatorsResult, promoRequestsResult] = await Promise.allSettled([
+                loadBusinessDevelopmentPlans(),
+                loadBusinessDevelopmentCreators(),
+                loadBusinessDevelopmentPromoRequests()
+            ]);
+            if (creatorsResult.status === 'rejected') {
+                console.error('Unable to load Business Development creator portfolio:', creatorsResult.reason);
+                const list = document.getElementById('bd-creators-list');
+                if (list) list.innerHTML = `<p class="support-feedback">${escapeHTML(creatorsResult.reason?.message || 'Unable to load assigned creators.')}</p>`;
+            }
+            if (promoRequestsResult.status === 'rejected') {
+                console.error('Unable to load Business Development promo requests:', promoRequestsResult.reason);
+                const requests = document.getElementById('bd-promo-requests');
+                if (requests) requests.innerHTML = `<p class="support-feedback">${escapeHTML(promoRequestsResult.reason?.message || 'Unable to load promo requests.')}</p>`;
+            }
+            if (plansResult.status === 'rejected') {
+                console.error('Unable to load Business Development promo plans:', plansResult.reason);
+            }
+            if (!businessDevelopmentHeartbeatTimer) {
+                businessDevelopmentHeartbeatTimer = setInterval(async () => {
+                    if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
+                    try {
+                        await walletFetch('/api/bd/activity', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ event_type: 'HEARTBEAT' })
+                        });
+                    } catch (error) {
+                        console.error('Unable to record Business Development activity:', error);
+                    }
+                }, 120000);
+            }
+            if (businessDevelopmentSelectedCreator) await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
         }
 
         function renderBusinessDevelopmentPresence(presence) {
@@ -10536,20 +10556,146 @@ let connectedWallet = null;
                     String(creator.officer_wallet || '').toLowerCase() === String(member.wallet_address).toLowerCase()
                 );
                 const totalSales = portfolio.reduce((sum, creator) => sum + (Number(creator.all_time_sales_usdt) || 0), 0);
+                const totalSalesCount = portfolio.reduce((sum, creator) => sum + (Number(creator.all_time_sales_count) || 0), 0);
                 const monthlySales = portfolio.reduce((sum, creator) => sum + (Number(creator.monthly_sales_usdt) || 0), 0);
-                return `<article class="support-ticket-card admin-support-staff-card">
+                const monthlySalesCount = portfolio.reduce((sum, creator) => sum + (Number(creator.monthly_sales_count) || 0), 0);
+                const assignedCount = Number(member.assigned_creators) || 0;
+                const activeCreators = Number(member.crm_active_count) || 0;
+                const openTasks = Number(member.open_followup_count) || 0;
+                const overdueTasks = Number(member.overdue_followup_count) || 0;
+                const target = Number(member.monthly_sales_target_usdt) || 0;
+                const stageCounts = ['NEW', 'CONTACTED', 'QUALIFIED', 'ACTIVE', 'ON_HOLD', 'CLOSED'].map(stage => ({
+                    stage,
+                    count: Number(member[`crm_${stage.toLowerCase()}_count`]) || 0
+                }));
+                const prospectsCount = stageCounts
+                    .filter(({ stage }) => ['NEW', 'CONTACTED', 'QUALIFIED'].includes(stage))
+                    .reduce((sum, { count }) => sum + count, 0);
+                const targetPercent = target > 0 ? Math.round(monthlySales / target * 100) : 0;
+                const targetProgressPercent = Math.min(100, targetPercent);
+                const pipelineRows = portfolio.length ? portfolio.map(creator => `
+                    <tr>
+                        <td><strong>${escapeHTML(creator.username || creator.wallet_address)}</strong><small>${escapeHTML(creator.company_name || creator.wallet_address)}</small></td>
+                        <td>${escapeHTML(String(creator.crm_stage || 'NEW').replaceAll('_', ' '))}</td>
+                        <td>${escapeHTML(creator.assigned_at ? new Date(creator.assigned_at).toLocaleDateString() : '—')}</td>
+                        <td>${formatBusinessDevelopmentMoney(creator.all_time_sales_usdt)}<small>${Number(creator.all_time_sales_count) || 0} sales</small></td>
+                        <td>${Number(creator.open_task_count) || 0}${Number(creator.overdue_task_count) ? ` · ${Number(creator.overdue_task_count)} overdue` : ''}</td>
+                    </tr>`).join('') : '<tr><td colspan="5" class="account-chart-empty">No creator records were returned for this employee.</td></tr>';
+                return `<article class="support-ticket-card admin-support-staff-card bd-admin-staff-member">
                     <div><strong>${escapeHTML(member.role_name || 'Business Development')}</strong><p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>
-                    ${Number(member.assigned_creators) || 0} assigned creators · ${escapeHTML(shiftStatus)}<br>
+                    ${assignedCount} assigned creators · ${escapeHTML(shiftStatus)}<br>
                     ${formatStaffDuration(member.active_shift_active_seconds)} active · ${formatStaffDuration(member.active_shift_inactive_seconds)} inactive · Last tracked activity: ${escapeHTML(staffActivity)}<br>
-                    Portfolio sales: ${formatBusinessDevelopmentMoney(totalSales)} total · ${formatBusinessDevelopmentMoney(monthlySales)} this month · target ${formatBusinessDevelopmentMoney(member.monthly_sales_target_usdt)}<br>
+                    Monthly sales target ${formatBusinessDevelopmentMoney(member.monthly_sales_target_usdt)} · expand the sales dashboard for attributed revenue and pipeline<br>
                     Last CRM activity ${escapeHTML(member.last_activity ? new Date(member.last_activity).toLocaleString() : 'none')}</p></div>
                     <form class="bd-admin-target-form" data-bd-target-form="${escapeHTML(member.wallet_address)}">
                         <label>Monthly sales target (USDT) <input type="number" min="0" max="1000000000" step="0.01" value="${Number(member.monthly_sales_target_usdt) || 0}" required></label>
                         <button class="btn-wallet" type="submit">Save monthly target</button>
                         <span class="support-feedback" role="status" aria-live="polite"></span>
                     </form>
+                    <details class="bd-admin-staff-performance" data-bd-officer-performance="${escapeHTML(member.wallet_address)}" data-bd-officer-target="${target}">
+                        <summary><span>Sales management dashboard</span><strong><span data-bd-summary-creator-count>${assignedCount}</span> creators · <span data-bd-summary-lifetime-sales>${formatBusinessDevelopmentMoney(totalSales)}</span> lifetime</strong></summary>
+                        <div class="bd-admin-staff-performance-body">
+                            <div class="bd-admin-staff-kpis">
+                                <article><span>Creators / prospects</span><strong>${assignedCount}</strong><small>${prospectsCount} open prospects · ${activeCreators} active</small></article>
+                                <article><span>Lifetime sales</span><strong data-bd-lifetime-sales>${formatBusinessDevelopmentMoney(totalSales)}</strong><small><span data-bd-lifetime-sales-count>${totalSalesCount}</span> attributed sale${totalSalesCount === 1 ? '' : 's'}</small></article>
+                                <article><span>Sales this month</span><strong data-bd-monthly-sales>${formatBusinessDevelopmentMoney(monthlySales)}</strong><small><span data-bd-monthly-sales-count>${monthlySalesCount}</span> sale${monthlySalesCount === 1 ? '' : 's'} this month</small></article>
+                                <article data-bd-target-card class="${target > 0 && monthlySales < target ? 'has-alert' : ''}"><span>Monthly target</span><strong>${formatBusinessDevelopmentMoney(target)}</strong><small data-bd-target-percent>${target > 0 ? `${targetPercent}% achieved` : 'No target set'}</small><div class="bd-admin-target-track"><span data-bd-target-progress style="width:${targetProgressPercent}%"></span></div></article>
+                                <article class="${overdueTasks ? 'has-alert' : ''}"><span>Follow-ups</span><strong>${openTasks} open</strong><small>${overdueTasks} overdue</small></article>
+                            </div>
+                            <h4>Pipeline by stage</h4>
+                            <div class="bd-admin-stage-strip">${stageCounts.map(({ stage, count }) => `<div><span>${escapeHTML(stage.replaceAll('_', ' '))}</span><strong>${count}</strong></div>`).join('')}</div>
+                            <h4>Creator and prospect portfolio · ${portfolio.length} shown of ${assignedCount} assigned</h4>
+                            <div class="table-responsive bd-admin-portfolio-table"><table><thead><tr><th>Creator / company</th><th>Stage</th><th>Added</th><th>Lifetime sales</th><th>Follow-ups</th></tr></thead><tbody>${pipelineRows}</tbody></table></div>
+                            <div class="bd-admin-sales-heading"><div><h4>Attributed sales</h4><p class="support-note" data-bd-sales-status>Open the dashboard to load sales.</p></div><div><button class="btn-wallet" type="button" data-bd-sales-refresh>Refresh sales</button><button class="btn-wallet" type="button" data-bd-sales-more hidden>Load more</button></div></div>
+                            <div class="table-responsive bd-admin-sales-table" data-bd-sales-list><p class="account-chart-empty">Sales appear here when this dashboard is expanded.</p></div>
+                        </div>
+                    </details>
                 </article>`;
             }).join('') : '<p class="account-chart-empty">No active Business Development officers.</p>';
+            container.querySelectorAll('[data-bd-officer-performance]').forEach(details => {
+                details.addEventListener('toggle', () => {
+                    if (details.open && details.dataset.salesLoaded !== 'true') {
+                        loadAdminBusinessDevelopmentSales(details.dataset.bdOfficerPerformance, details);
+                    }
+                });
+            });
+        }
+
+        async function loadAdminBusinessDevelopmentSales(officerWallet, details, append = false) {
+            if (!officerWallet || !details || details.dataset.salesLoading === 'true') return;
+            const list = details.querySelector('[data-bd-sales-list]');
+            const status = details.querySelector('[data-bd-sales-status]');
+            const moreButton = details.querySelector('[data-bd-sales-more]');
+            const refreshButton = details.querySelector('[data-bd-sales-refresh]');
+            if (!list) return;
+            const offset = append ? Number(details.dataset.salesOffset) || 0 : 0;
+            details.dataset.salesLoading = 'true';
+            if (moreButton) moreButton.disabled = true;
+            if (refreshButton) refreshButton.disabled = true;
+            if (!append) {
+                list.innerHTML = '<p class="account-chart-empty">Loading attributed sales…</p>';
+                if (status) status.textContent = 'Loading sales history…';
+            }
+            try {
+                const params = new URLSearchParams({
+                    officer_wallet: officerWallet,
+                    limit: '50',
+                    offset: String(offset)
+                });
+                const response = await walletFetch(`/api/admin/business-development/sales?${params}`);
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load attributed sales.');
+                const sales = Array.isArray(data.sales) ? data.sales : [];
+                const summary = data.summary || {};
+                const allTimeValue = Number(summary.total_sales_usdt) || 0;
+                const monthlyValue = Number(summary.monthly_sales_usdt) || 0;
+                const allTimeCount = Number(summary.total_sales_count) || 0;
+                const monthlyCount = Number(summary.monthly_sales_count) || 0;
+                const rows = sales.length ? sales.map(sale => `
+                    <tr>
+                        <td>${escapeHTML(new Date(sale.created_at).toLocaleString())}</td>
+                        <td>${escapeHTML(sale.creator_username || 'Creator')}</td>
+                        <td>${escapeHTML(sale.buyer_username || sale.buyer_wallet)}<small><code>${escapeHTML(sale.buyer_wallet)}</code></small></td>
+                        <td>${escapeHTML(sale.plan_name)}<small><code>${escapeHTML(sale.account_id)}</code></small></td>
+                        <td>${formatBusinessDevelopmentMoney(sale.amount_usdt)} ${escapeHTML(sale.payment_asset || 'USDT')}<small>Chain ${Number(sale.chain_id)} · ${Number(sale.quantity) || 1} account${Number(sale.quantity) === 1 ? '' : 's'}</small></td>
+                        <td><code title="${escapeHTML(sale.tx_hash)}">${escapeHTML(`${String(sale.tx_hash).slice(0, 10)}…${String(sale.tx_hash).slice(-8)}`)}</code></td>
+                    </tr>`).join('') : '';
+                const table = `<table><thead><tr><th>Date</th><th>Creator</th><th>Buyer</th><th>Plan / account</th><th>Recorded sale</th><th>Transaction</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="account-chart-empty">No attributed sales recorded.</td></tr>'}</tbody></table>`;
+                if (append && sales.length) list.querySelector('tbody')?.insertAdjacentHTML('beforeend', rows);
+                else list.innerHTML = table;
+                details.dataset.salesLoaded = 'true';
+                details.dataset.salesOffset = String(offset + sales.length);
+                const total = allTimeCount;
+                const target = Number(details.dataset.bdOfficerTarget) || 0;
+                const targetPercent = target > 0 ? Math.round(monthlyValue / target * 100) : 0;
+                const setDetailText = (selector, value) => {
+                    const element = details.querySelector(selector);
+                    if (element) element.textContent = value;
+                };
+                setDetailText('[data-bd-summary-lifetime-sales]', formatBusinessDevelopmentMoney(allTimeValue));
+                setDetailText('[data-bd-lifetime-sales]', formatBusinessDevelopmentMoney(allTimeValue));
+                setDetailText('[data-bd-lifetime-sales-count]', allTimeCount.toLocaleString());
+                setDetailText('[data-bd-monthly-sales]', formatBusinessDevelopmentMoney(monthlyValue));
+                setDetailText('[data-bd-monthly-sales-count]', monthlyCount.toLocaleString());
+                setDetailText('[data-bd-target-percent]', target > 0 ? `${targetPercent}% achieved` : 'No target set');
+                const targetProgress = details.querySelector('[data-bd-target-progress]');
+                if (targetProgress) targetProgress.style.width = `${Math.min(100, targetPercent)}%`;
+                details.querySelector('[data-bd-target-card]')?.classList.toggle('has-alert', target > 0 && monthlyValue < target);
+                if (status) {
+                    status.textContent = total
+                        ? `Showing ${Math.min(offset + sales.length, total).toLocaleString()} of ${total.toLocaleString()} attributed sales · ${formatBusinessDevelopmentMoney(allTimeValue)} lifetime · ${formatBusinessDevelopmentMoney(monthlyValue)} this month.`
+                        : 'No qualifying paid referral sales are recorded for this employee yet.';
+                }
+                if (moreButton) moreButton.hidden = offset + sales.length >= total;
+            } catch (error) {
+                console.error('Unable to load Business Development sales:', error);
+                if (!append) list.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                if (status) status.textContent = `Sales could not be loaded: ${error.message}`;
+            } finally {
+                details.dataset.salesLoading = 'false';
+                if (moreButton) moreButton.disabled = false;
+                if (refreshButton) refreshButton.disabled = false;
+            }
         }
 
         async function loadAdminBusinessDevelopmentCreators() {
@@ -10793,6 +10939,19 @@ let connectedWallet = null;
             const staffContainer = document.getElementById('admin-bd-staff-list');
             if (staffContainer && staffContainer.dataset.targetListenerAttached !== 'true') {
                 staffContainer.dataset.targetListenerAttached = 'true';
+                staffContainer.addEventListener('click', event => {
+                    const refreshButton = event.target.closest('[data-bd-sales-refresh]');
+                    const moreButton = event.target.closest('[data-bd-sales-more]');
+                    const button = refreshButton || moreButton;
+                    if (!button) return;
+                    const details = button.closest('[data-bd-officer-performance]');
+                    if (!details) return;
+                    loadAdminBusinessDevelopmentSales(
+                        details.dataset.bdOfficerPerformance,
+                        details,
+                        Boolean(moreButton)
+                    );
+                });
                 staffContainer.addEventListener('submit', async event => {
                     const form = event.target.closest('[data-bd-target-form]');
                     if (!form) return;

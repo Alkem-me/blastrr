@@ -759,6 +759,36 @@
         .bd-crm-stage-badge { padding: 5px 9px; border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 999px; color: #6ee7b7; font-size: 11px; font-weight: 700; }
         .bd-admin-crm-contact { color: #cbd5e1; overflow-wrap: anywhere; }
         .bd-admin-crm-card-footer { padding-top: 9px; border-top: 1px solid var(--surface-border); color: #94a3b8; font-size: 12px; }
+        .bd-admin-staff-performance { flex: 1 1 100%; overflow: hidden; border: 1px solid rgba(168, 85, 247, 0.2); border-radius: 11px; background: rgba(8, 10, 14, 0.56); }
+        .bd-admin-staff-performance > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; color: #e9d5ff; font-size: 13px; font-weight: 700; cursor: pointer; list-style: none; }
+        .bd-admin-staff-performance > summary::-webkit-details-marker { display: none; }
+        .bd-admin-staff-performance > summary::after { content: '+'; color: #c4b5fd; font-size: 17px; }
+        .bd-admin-staff-performance[open] > summary::after { content: '−'; }
+        .bd-admin-staff-performance > summary strong { color: #a7f3d0; font-size: 11px; text-align: right; }
+        .bd-admin-staff-performance-body { display: grid; gap: 12px; padding: 14px; border-top: 1px solid rgba(180, 190, 200, 0.1); }
+        .bd-admin-staff-performance-body > h4, .bd-admin-sales-heading h4 { margin: 4px 0 0; color: #e5e7eb; font-size: 13px; }
+        .bd-admin-staff-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 9px; }
+        .bd-admin-staff-kpis article, .bd-admin-stage-strip > div { min-width: 0; padding: 11px; border: 1px solid rgba(180, 190, 200, 0.12); border-radius: 9px; background: rgba(18, 19, 26, 0.65); }
+        .bd-admin-staff-kpis article.has-alert { border-color: rgba(251, 191, 36, 0.4); }
+        .bd-admin-staff-kpis span, .bd-admin-stage-strip span { display: block; color: #9298a1; font-size: 10px; }
+        .bd-admin-staff-kpis strong, .bd-admin-stage-strip strong { display: block; margin-top: 5px; color: #a7f3d0; font-size: 15px; overflow-wrap: anywhere; }
+        .bd-admin-staff-kpis small { display: block; margin-top: 4px; color: #a5b0c0; font-size: 10px; }
+        .bd-admin-target-track { height: 5px; margin-top: 8px; overflow: hidden; border-radius: 999px; background: rgba(148, 163, 184, 0.15); }
+        .bd-admin-target-track span { height: 100%; margin: 0; border-radius: inherit; background: linear-gradient(90deg, #34d399, #a7f3d0); }
+        .bd-admin-stage-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
+        .bd-admin-stage-strip strong { font-size: 14px; }
+        .bd-admin-portfolio-table, .bd-admin-sales-table { max-height: 430px; overflow: auto; border: 1px solid rgba(180, 190, 200, 0.1); border-radius: 9px; }
+        .bd-admin-portfolio-table table, .bd-admin-sales-table table { min-width: 760px; margin: 0; font-size: 11px; }
+        .bd-admin-portfolio-table th, .bd-admin-sales-table th { position: sticky; top: 0; z-index: 1; background: #11121a; }
+        .bd-admin-portfolio-table td, .bd-admin-sales-table td { vertical-align: top; }
+        .bd-admin-portfolio-table td small, .bd-admin-sales-table td small { display: block; margin-top: 4px; color: #9298a1; font-size: 10px; }
+        .bd-admin-portfolio-table td code, .bd-admin-sales-table td code { font-size: 10px; }
+        .bd-admin-sales-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .bd-admin-sales-heading > div:first-child { min-width: 0; }
+        .bd-admin-sales-heading .support-note { margin: 5px 0 0; font-size: 11px; }
+        .bd-admin-sales-heading > div:last-child { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 7px; }
+        .bd-admin-sales-heading button { padding: 8px 10px; font-size: 11px; }
+        .bd-admin-sales-heading button[hidden] { display: none; }
         .bd-creator-card, .bd-network-node { padding: 13px; border: 1px solid var(--surface-border); border-radius: 10px; background: rgba(8, 13, 21, 0.62); }
         .bd-creator-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; }
         .bd-creator-card:hover, .bd-creator-card[aria-pressed="true"] { border-color: rgba(52, 211, 153, 0.55); }
@@ -2319,6 +2349,12 @@
         .admin-nav-badge { display: inline-grid; place-items: center; min-width: 19px; height: 19px; margin-left: 5px; padding: 0 5px; border-radius: 999px; background: #b91c1c; color: #fff; font-size: 10px; }
         .admin-support-staff-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
         .admin-support-staff-card .support-ticket-meta { margin-bottom: 0; }
+        .bd-admin-staff-member { flex-wrap: wrap; }
+        .bd-admin-staff-member > div { flex: 1 1 320px; min-width: 0; }
+        .bd-admin-staff-member > .bd-admin-target-form { display: flex; flex: 0 1 300px; flex-wrap: wrap; align-items: end; gap: 8px; }
+        .bd-admin-target-form label { display: grid; flex: 1 1 100%; gap: 5px; color: #a5b0c0; font-size: 11px; }
+        .bd-admin-target-form input { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--surface-border); border-radius: 8px; background: rgba(8, 13, 21, 0.8); color: var(--text-primary); font: inherit; }
+        .bd-admin-staff-member > .bd-admin-staff-performance { flex: 1 1 100%; min-width: 0; }
         .admin-withdrawal-investigation { min-width: 260px; margin-top: 8px; padding: 9px; border: 1px solid rgba(180, 190, 200, 0.12); border-radius: 8px; white-space: normal; }
         .admin-withdrawal-investigation summary, .admin-withdrawal-account summary, .admin-withdrawal-investigation details > summary { cursor: pointer; color: #c4b5fd; font-size: 11px; font-weight: 700; }
         .admin-withdrawal-investigation details { margin: 8px 0; }
@@ -2339,6 +2375,9 @@
             .bd-metric-strip { grid-template-columns: 1fr; }
             .bd-admin-crm-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .bd-admin-crm-filters { grid-template-columns: minmax(0, 1fr); }
+            .bd-admin-stage-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .bd-admin-sales-heading { align-items: flex-start; flex-direction: column; }
+            .bd-admin-sales-heading > div:last-child { width: 100%; }
             .bd-crm-contact-grid, .bd-task-form { grid-template-columns: minmax(0, 1fr); }
             .bd-creator-card { align-items: flex-start; flex-direction: column; }
             .bd-task-card { align-items: flex-start; flex-direction: column; }

@@ -5272,6 +5272,8 @@ app.get('/api/bd/creators', requireWalletSession, requireBusinessDevelopmentStaf
             COALESCE(crm.contact_name, '') AS contact_name,
             COALESCE(crm.contact_email, '') AS contact_email,
             COALESCE(crm.contact_phone, '') AS contact_phone,
+            assignment.created_at AS assigned_at,
+            crm.updated_at AS crm_updated_at,
             COALESCE(tasks.open_task_count, 0) AS open_task_count,
             COALESCE(tasks.overdue_task_count, 0) AS overdue_task_count,
             tasks.next_follow_up,
@@ -7631,7 +7633,7 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
 
 app.get('/api/admin/business-development/staff', requireWalletSession, requireAdminSession, (req, res) => {
   db.all(
-    `WITH business_development_officers AS (
+    `WITH business_development_roles AS (
        SELECT wallet_address, 'Business Development' AS role_name, created_at
        FROM business_development_staff WHERE active = 1
        UNION ALL
@@ -7641,6 +7643,13 @@ app.get('/api/admin/business-development/staff', requireWalletSession, requireAd
        JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
        WHERE a.active = 1
      ),
+     business_development_officers AS (
+       SELECT MIN(wallet_address) AS wallet_address,
+              GROUP_CONCAT(DISTINCT role_name) AS role_name,
+              MIN(created_at) AS created_at
+       FROM business_development_roles
+       GROUP BY LOWER(wallet_address)
+     ),
      active_shifts AS (
        SELECT wallet_address, presence_status, started_at, active_seconds, inactive_seconds
        FROM staff_shifts WHERE ended_at IS NULL
@@ -7648,6 +7657,30 @@ app.get('/api/admin/business-development/staff', requireWalletSession, requireAd
      staff_activity_summary AS (
        SELECT wallet_address, MAX(created_at) AS last_staff_activity
        FROM staff_activity_events GROUP BY LOWER(wallet_address)
+     ),
+     crm_pipeline_counts AS (
+       SELECT LOWER(assignment.officer_wallet) AS officer_key,
+              SUM(CASE WHEN COALESCE(crm.stage, CASE WHEN application.status = 'APPROVED' THEN 'ACTIVE' ELSE 'NEW' END) = 'NEW' THEN 1 ELSE 0 END) AS crm_new_count,
+              SUM(CASE WHEN crm.stage = 'CONTACTED' THEN 1 ELSE 0 END) AS crm_contacted_count,
+              SUM(CASE WHEN crm.stage = 'QUALIFIED' THEN 1 ELSE 0 END) AS crm_qualified_count,
+              SUM(CASE WHEN COALESCE(crm.stage, CASE WHEN application.status = 'APPROVED' THEN 'ACTIVE' ELSE 'NEW' END) = 'ACTIVE' THEN 1 ELSE 0 END) AS crm_active_count,
+              SUM(CASE WHEN crm.stage = 'ON_HOLD' THEN 1 ELSE 0 END) AS crm_on_hold_count,
+              SUM(CASE WHEN crm.stage = 'CLOSED' THEN 1 ELSE 0 END) AS crm_closed_count
+       FROM business_development_creator_assignments assignment
+       JOIN users creator ON LOWER(creator.wallet_address) = LOWER(assignment.creator_wallet)
+       LEFT JOIN creator_applications application ON LOWER(application.wallet_address) = LOWER(creator.wallet_address)
+       LEFT JOIN business_development_crm crm ON LOWER(crm.creator_wallet) = LOWER(creator.wallet_address)
+       GROUP BY LOWER(assignment.officer_wallet)
+     ),
+     task_summary AS (
+       SELECT LOWER(task.officer_wallet) AS officer_key,
+              SUM(CASE WHEN task.completed_at IS NULL THEN 1 ELSE 0 END) AS open_followup_count,
+              SUM(CASE WHEN task.completed_at IS NULL AND task.due_date < DATE('now') THEN 1 ELSE 0 END) AS overdue_followup_count
+       FROM business_development_tasks task
+       JOIN business_development_creator_assignments assignment
+         ON LOWER(assignment.creator_wallet) = LOWER(task.creator_wallet)
+         AND LOWER(assignment.officer_wallet) = LOWER(task.officer_wallet)
+       GROUP BY LOWER(task.officer_wallet)
      )
      SELECT s.wallet_address, s.role_name, s.created_at,
             (SELECT COUNT(*) FROM business_development_creator_assignments a
@@ -7660,12 +7693,22 @@ app.get('/api/admin/business-development/staff', requireWalletSession, requireAd
             active_shift.inactive_seconds AS active_shift_inactive_seconds,
             COALESCE(sales_target.target_usdt, 0) AS monthly_sales_target_usdt,
             staff_activity_summary.last_staff_activity,
+            COALESCE(crm_pipeline_counts.crm_new_count, 0) AS crm_new_count,
+            COALESCE(crm_pipeline_counts.crm_contacted_count, 0) AS crm_contacted_count,
+            COALESCE(crm_pipeline_counts.crm_qualified_count, 0) AS crm_qualified_count,
+            COALESCE(crm_pipeline_counts.crm_active_count, 0) AS crm_active_count,
+            COALESCE(crm_pipeline_counts.crm_on_hold_count, 0) AS crm_on_hold_count,
+            COALESCE(crm_pipeline_counts.crm_closed_count, 0) AS crm_closed_count,
+            COALESCE(task_summary.open_followup_count, 0) AS open_followup_count,
+            COALESCE(task_summary.overdue_followup_count, 0) AS overdue_followup_count,
             (SELECT activity.action FROM staff_activity_events activity
              WHERE LOWER(activity.wallet_address) = LOWER(s.wallet_address)
              ORDER BY activity.created_at DESC, activity.id DESC LIMIT 1) AS last_staff_action
      FROM business_development_officers s
      LEFT JOIN active_shifts active_shift ON LOWER(active_shift.wallet_address) = LOWER(s.wallet_address)
      LEFT JOIN staff_activity_summary ON LOWER(staff_activity_summary.wallet_address) = LOWER(s.wallet_address)
+     LEFT JOIN crm_pipeline_counts ON crm_pipeline_counts.officer_key = LOWER(s.wallet_address)
+     LEFT JOIN task_summary ON task_summary.officer_key = LOWER(s.wallet_address)
      LEFT JOIN business_development_sales_targets sales_target
        ON LOWER(sales_target.officer_wallet) = LOWER(s.wallet_address)
        AND sales_target.month = STRFTIME('%Y-%m', 'now')
@@ -7861,6 +7904,104 @@ app.get('/api/admin/business-development/creators', requireWalletSession, requir
     (err, creators) => {
       if (err) return res.status(500).json({ error: 'Unable to load creators and their assignments.' });
       res.json({ creators: creators || [] });
+    }
+  );
+});
+
+app.get('/api/admin/business-development/sales', requireWalletSession, requireAdminSession, (req, res) => {
+  const officerWallet = typeof req.query.officer_wallet === 'string'
+    ? normalizeWalletAddress(req.query.officer_wallet.trim())
+    : '';
+  const limit = Number(req.query.limit ?? 50);
+  const offset = Number(req.query.offset ?? 0);
+  if (!officerWallet || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isInteger(offset) || offset < 0 || offset > 1000000) {
+    return res.status(400).json({ error: 'Choose a valid Business Development officer and sales page.' });
+  }
+
+  db.all(
+    `WITH RECURSIVE network(root_wallet, officer_wallet, wallet_address, depth, path) AS (
+       SELECT assignment.creator_wallet, assignment.officer_wallet, assignment.creator_wallet,
+              0, ',' || LOWER(assignment.creator_wallet) || ','
+       FROM business_development_creator_assignments assignment
+       WHERE LOWER(assignment.officer_wallet) = LOWER(?)
+       UNION ALL
+       SELECT network.root_wallet, network.officer_wallet, child.wallet_address,
+              network.depth + 1, network.path || LOWER(child.wallet_address) || ','
+       FROM network
+       JOIN users child ON LOWER(child.referred_by) = LOWER(network.wallet_address)
+       WHERE network.depth < 32
+         AND instr(network.path, ',' || LOWER(child.wallet_address) || ',') = 0
+         AND NOT EXISTS (
+           SELECT 1 FROM business_development_creator_assignments other
+           WHERE LOWER(other.creator_wallet) = LOWER(child.wallet_address)
+             AND LOWER(other.officer_wallet) != LOWER(network.officer_wallet)
+         )
+     ),
+     attributed_sales AS (
+       SELECT DISTINCT network.root_wallet, p.tx_hash, p.wallet_address AS buyer_wallet,
+              p.account_id, p.quantity, p.amount_usdt, p.payment_asset, p.chain_id, p.created_at
+       FROM network
+       JOIN purchases p ON LOWER(p.wallet_address) = LOWER(network.wallet_address)
+       WHERE network.depth > 0 AND p.chain_id > 0 AND p.amount_usdt > 0
+         AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+         AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+         AND EXISTS (
+           SELECT 1 FROM referrals r
+           WHERE r.purchase_tx_hash = p.tx_hash
+             AND LOWER(r.referrer_wallet) = LOWER(network.root_wallet)
+         )
+     ),
+     sales_summary AS (
+       SELECT COUNT(*) AS total_sales_count,
+              COALESCE(SUM(amount_usdt), 0) AS total_sales_usdt,
+              SUM(CASE WHEN DATE(created_at) >= DATE('now', 'start of month') THEN 1 ELSE 0 END) AS monthly_sales_count,
+              COALESCE(SUM(CASE WHEN DATE(created_at) >= DATE('now', 'start of month') THEN amount_usdt ELSE 0 END), 0) AS monthly_sales_usdt
+       FROM attributed_sales
+     ),
+     sales_page AS (
+       SELECT attributed_sales.*, creator.username AS creator_username,
+              buyer.username AS buyer_username, COALESCE(plan.name, 'Trading account') AS plan_name
+       FROM attributed_sales
+       LEFT JOIN users creator ON LOWER(creator.wallet_address) = LOWER(attributed_sales.root_wallet)
+       LEFT JOIN users buyer ON LOWER(buyer.wallet_address) = LOWER(attributed_sales.buyer_wallet)
+       LEFT JOIN accounts account ON account.id = attributed_sales.account_id
+       LEFT JOIN plans plan ON plan.id = account.plan_id
+       ORDER BY attributed_sales.created_at DESC, attributed_sales.tx_hash DESC
+       LIMIT ? OFFSET ?
+     )
+     SELECT sales_summary.total_sales_count, sales_summary.total_sales_usdt,
+            sales_summary.monthly_sales_count, sales_summary.monthly_sales_usdt,
+            sales_page.root_wallet, sales_page.tx_hash, sales_page.buyer_wallet,
+            sales_page.account_id, sales_page.quantity, sales_page.amount_usdt,
+            sales_page.payment_asset, sales_page.chain_id, sales_page.created_at,
+            sales_page.creator_username, sales_page.buyer_username, sales_page.plan_name
+     FROM sales_summary LEFT JOIN sales_page ON 1 = 1`,
+    [officerWallet, limit, offset],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: 'Unable to load attributed Business Development sales.' });
+      const summary = rows?.[0] || {};
+      res.json({
+        summary: {
+          total_sales_count: Number(summary.total_sales_count) || 0,
+          total_sales_usdt: Number(summary.total_sales_usdt) || 0,
+          monthly_sales_count: Number(summary.monthly_sales_count) || 0,
+          monthly_sales_usdt: Number(summary.monthly_sales_usdt) || 0
+        },
+        sales: (rows || []).filter(row => row.tx_hash).map(row => ({
+          tx_hash: row.tx_hash,
+          creator_username: row.creator_username,
+          buyer_wallet: row.buyer_wallet,
+          buyer_username: row.buyer_username,
+          account_id: row.account_id,
+          plan_name: row.plan_name,
+          quantity: Number(row.quantity) || 1,
+          amount_usdt: Number(row.amount_usdt) || 0,
+          payment_asset: row.payment_asset,
+          chain_id: Number(row.chain_id) || 0,
+          created_at: row.created_at
+        }))
+      });
     }
   );
 });
