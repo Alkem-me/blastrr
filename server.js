@@ -834,58 +834,6 @@ function requireTradeSignature(req, res, next) {
   guardSupportStaffAccess(normalizedWallet, req, res, next);
 }
 
-const SUPPORT_STAFF_ALLOWED_ROUTES = new Set([
-  'POST /api/auth/wallet-session',
-  'POST /api/auth/wallet-session/reauthorize',
-  'GET /api/auth/role',
-  'GET /api/user/security-status',
-  'GET /api/user/disclaimer-consent',
-  'POST /api/user/disclaimer-consent',
-  'GET /api/staff/shift/current',
-  'POST /api/staff/shift/start',
-  'POST /api/staff/shift/heartbeat',
-  'POST /api/staff/shift/presence',
-  'POST /api/staff/shift/justify',
-  'GET /api/staff/shift/calendar',
-  'POST /api/staff/shift/daily-entry',
-  'POST /api/staff/shift/end',
-  'GET /api/staff/tickets',
-  'POST /api/staff/tickets/action',
-  'POST /api/staff/tickets/accept',
-  'GET /api/staff/reviews',
-  'POST /api/staff/reviews/action'
-]);
-
-const BUSINESS_DEVELOPMENT_ALLOWED_ROUTES = new Set([
-  'POST /api/auth/wallet-session',
-  'POST /api/auth/wallet-session/reauthorize',
-  'GET /api/auth/role',
-  'GET /api/user/security-status',
-  'GET /api/user/disclaimer-consent',
-  'POST /api/user/disclaimer-consent',
-  'GET /api/staff/shift/current',
-  'POST /api/staff/shift/start',
-  'POST /api/staff/shift/heartbeat',
-  'POST /api/staff/shift/presence',
-  'POST /api/staff/shift/justify',
-  'GET /api/staff/shift/calendar',
-  'POST /api/staff/shift/daily-entry',
-  'POST /api/staff/shift/end',
-  'GET /api/bd/workspace',
-  'GET /api/bd/creators',
-  'GET /api/bd/creator',
-  'POST /api/bd/crm',
-  'POST /api/bd/tasks',
-  'POST /api/bd/tasks/action',
-  'POST /api/bd/presence',
-  'POST /api/bd/activity',
-  'POST /api/bd/notes',
-  'GET /api/bd/messages',
-  'POST /api/bd/messages',
-  'GET /api/bd/promo-requests',
-  'POST /api/bd/promo-requests'
-]);
-
 const CUSTOM_STAFF_SHARED_ROUTES = new Set([
   'POST /api/auth/wallet-session',
   'POST /api/auth/wallet-session/reauthorize',
@@ -960,10 +908,12 @@ function guardSupportStaffAccess(wallet, req, res, next) {
            JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
            JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
            WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1)) AS is_bd,
+       EXISTS (SELECT 1 FROM business_development_staff
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1) AS is_direct_bd,
        EXISTS (SELECT 1 FROM custom_staff_assignments a
          JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
          WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_custom`,
-    [wallet, wallet, wallet, wallet, wallet],
+    [wallet, wallet, wallet, wallet, wallet, wallet],
     (err, roles) => {
       if (err) return res.status(500).json({ error: 'Unable to verify staff access.' });
       if (roles?.is_admin) return next();
@@ -979,7 +929,7 @@ function guardSupportStaffAccess(wallet, req, res, next) {
         }
         next();
       };
-      if (roles?.is_custom) {
+      if (roles?.is_custom && !roles?.is_support && !roles?.is_direct_bd) {
         if (CUSTOM_STAFF_SHARED_ROUTES.has(requestRoute)) return continueToRoute();
         return getCustomStaffRole(wallet, (roleErr, customRole) => {
           if (roleErr) return res.status(500).json({ error: 'Unable to verify custom staff role access.' });
@@ -987,12 +937,6 @@ function guardSupportStaffAccess(wallet, req, res, next) {
           if (customRole && routeView && customRole.views.includes(routeView)) return continueToRoute();
           return res.status(403).json({ error: 'This staff role does not have access to that workspace.' });
         });
-      }
-      if (roles?.is_support && !SUPPORT_STAFF_ALLOWED_ROUTES.has(requestRoute)) {
-        return res.status(403).json({ error: 'Support staff may only access support tickets and reviews.' });
-      }
-      if (roles?.is_bd && !BUSINESS_DEVELOPMENT_ALLOWED_ROUTES.has(requestRoute)) {
-        return res.status(403).json({ error: 'Business Development staff may only access their assigned creator workspace.' });
       }
       continueToRoute();
     }
@@ -1242,8 +1186,11 @@ function getBusinessDevelopmentSalesSummary(wallet, callback) {
       const priorSevenDayStart = dayStart - 7 * 24 * STAFF_SHIFT_HOUR_MS;
       const weekStart = now - 7 * 24 * STAFF_SHIFT_HOUR_MS;
       const priorWeekStart = weekStart - 7 * 24 * STAFF_SHIFT_HOUR_MS;
-      const monthStart = now - 30 * 24 * STAFF_SHIFT_HOUR_MS;
-      const priorMonthStart = monthStart - 30 * 24 * STAFF_SHIFT_HOUR_MS;
+      const utcMonthStart = new Date();
+      utcMonthStart.setUTCHours(0, 0, 0, 0);
+      utcMonthStart.setUTCDate(1);
+      const monthStart = utcMonthStart.getTime();
+      const priorMonthStart = Date.UTC(utcMonthStart.getUTCFullYear(), utcMonthStart.getUTCMonth() - 1, 1);
       db.get(
         `WITH RECURSIVE network(root_wallet, wallet_address, depth, path) AS (
            SELECT a.creator_wallet, a.creator_wallet, 0, ',' || LOWER(a.creator_wallet) || ','
@@ -1270,6 +1217,11 @@ function getBusinessDevelopmentSalesSummary(wallet, callback) {
            WHERE network.depth > 0 AND p.chain_id > 0 AND p.amount_usdt > 0
              AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
              AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+             AND EXISTS (
+               SELECT 1 FROM referrals r
+               WHERE r.purchase_tx_hash = p.tx_hash
+                 AND LOWER(r.referrer_wallet) = LOWER(network.root_wallet)
+             )
          )
          SELECT
            SUM(CASE WHEN created_ms >= ? THEN 1 ELSE 0 END) AS daily_count,
@@ -1443,7 +1395,11 @@ function recordStaffActivityRequest(req, res, next) {
   const shouldRecord =
     (actionRoute.startsWith('/api/staff/') && !actionRoute.startsWith('/api/staff/shift/')) ||
     (actionRoute.startsWith('/api/bd/') && actionRoute !== '/api/bd/activity') ||
-    actionRoute === '/api/admin/staff-shifts';
+    actionRoute === '/api/admin/staff-shifts' ||
+    (actionRoute.startsWith('/api/') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+      !['/api/auth/wallet-session', '/api/auth/wallet-session/reauthorize'].includes(actionRoute) &&
+      actionRoute !== '/api/staff/shift/heartbeat');
   if (!shouldRecord) return next();
   const walletPredicate = req.walletType === 'SOLANA'
     ? 'wallet_address = ?'
@@ -5030,10 +4986,12 @@ app.get('/api/auth/role', requireWalletSession, (req, res) => {
                   staff?.role === 'SUPPORT' ||
                   customStaffRole?.views.some(view => ['support_tickets', 'support_reviews'].includes(view))
                 ),
+                isDirectSupportStaff: !isAdmin && staff?.role === 'SUPPORT',
                 isBusinessDevelopment: !isAdmin && (
                   !!businessDevelopment ||
                   customStaffRole?.views.includes('business_development')
                 ),
+                isDirectBusinessDevelopmentStaff: !isAdmin && !!businessDevelopment,
                 isCustomStaff: !isAdmin && !!customStaffRole,
                 customStaffRole: !isAdmin ? customStaffRole : null
               });
@@ -5253,7 +5211,12 @@ app.get('/api/bd/workspace', requireWalletSession, requireBusinessDevelopmentSta
                     inviteErr => {
                       if (inviteErr) return res.status(500).json({ error: 'Unable to prepare your creator invitation link.' });
                       db.get(
-                        `SELECT code FROM business_development_invite_codes
+                        `SELECT code,
+                                COALESCE((SELECT target_usdt
+                                          FROM business_development_sales_targets target
+                                          WHERE LOWER(target.officer_wallet) = LOWER(business_development_invite_codes.officer_wallet)
+                                            AND target.month = STRFTIME('%Y-%m', 'now')), 0) AS sales_target_usdt
+                         FROM business_development_invite_codes
                          WHERE ${getWalletAddressPredicate('officer_wallet', req.walletAddress)}`,
                         [req.walletAddress],
                         (codeErr, row) => {
@@ -5263,7 +5226,8 @@ app.get('/api/bd/workspace', requireWalletSession, requireBusinessDevelopmentSta
                             presence: getBusinessDevelopmentPresence(presence),
                             presence_updated_at: presence?.updated_at || null,
                             activity: activity || [],
-                            invite_code: row.code
+                            invite_code: row.code,
+                            sales_target_usdt: Number(row.sales_target_usdt) || 0
                           });
                         }
                       );
@@ -5318,7 +5282,9 @@ app.get('/api/bd/creators', requireWalletSession, requireBusinessDevelopmentStaf
              ORDER BY task.due_date, task.id LIMIT 1) AS next_follow_up_title,
             COUNT(DISTINCT CASE WHEN network.depth > 0 THEN LOWER(network.wallet_address) END) AS network_users,
             COUNT(DISTINCT p.tx_hash) AS confirmed_sales_count,
-            COALESCE(SUM(p.amount_usdt), 0) AS network_value_usdt
+            COALESCE(SUM(p.amount_usdt), 0) AS network_value_usdt,
+            COUNT(DISTINCT CASE WHEN DATE(p.created_at) >= DATE('now', 'start of month') THEN p.tx_hash END) AS monthly_sales_count,
+            COALESCE(SUM(CASE WHEN DATE(p.created_at) >= DATE('now', 'start of month') THEN p.amount_usdt ELSE 0 END), 0) AS monthly_sales_value_usdt
      FROM business_development_creator_assignments a
      LEFT JOIN users u ON LOWER(u.wallet_address) = LOWER(a.creator_wallet)
      LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(a.creator_wallet)
@@ -5338,6 +5304,11 @@ app.get('/api/bd/creators', requireWalletSession, requireBusinessDevelopmentStaf
        AND network.depth > 0 AND p.chain_id > 0 AND p.amount_usdt > 0
        AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
        AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+       AND EXISTS (
+         SELECT 1 FROM referrals r
+         WHERE r.purchase_tx_hash = p.tx_hash
+           AND LOWER(r.referrer_wallet) = LOWER(network.root_wallet)
+       )
      WHERE LOWER(a.officer_wallet) = LOWER(?)
      GROUP BY a.creator_wallet, u.username, u.discount_code, u.level_one_pct_override,
               u.referral_pct, rs.level_one_pct, ca.status, ca.community_size,
@@ -5383,13 +5354,15 @@ app.get('/api/bd/creator', requireWalletSession, requireBusinessDevelopmentStaff
                )
            ),
            sales AS (
-             SELECT LOWER(wallet_address) AS wallet_key, COUNT(*) AS confirmed_sales_count,
-                    COALESCE(SUM(amount_usdt), 0) AS sales_value_usdt
-             FROM purchases
-             WHERE chain_id > 0 AND amount_usdt > 0
-               AND UPPER(COALESCE(payment_asset, 'USDT')) IN ('USDT', 'USDC')
-               AND SUBSTR(LOWER(tx_hash), 1, 5) NOT IN ('free_', 'pass_')
-             GROUP BY LOWER(wallet_address)
+             SELECT LOWER(r.referrer_wallet) AS wallet_key,
+                    COUNT(DISTINCT p.tx_hash) AS confirmed_sales_count,
+                    COALESCE(SUM(p.amount_usdt), 0) AS sales_value_usdt
+             FROM referrals r
+             JOIN purchases p ON p.tx_hash = r.purchase_tx_hash
+             WHERE p.chain_id > 0 AND p.amount_usdt > 0
+               AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+               AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+             GROUP BY LOWER(r.referrer_wallet)
            ),
            active_accounts AS (
              SELECT LOWER(wallet_address) AS wallet_key, COUNT(*) AS active_accounts
@@ -5425,7 +5398,30 @@ app.get('/api/bd/creator', requireWalletSession, requireBusinessDevelopmentStaff
                          COALESCE(crm.company_name, '') AS company_name,
                          COALESCE(crm.contact_name, '') AS contact_name,
                          COALESCE(crm.contact_email, '') AS contact_email,
-                         COALESCE(crm.contact_phone, '') AS contact_phone
+                         COALESCE(crm.contact_phone, '') AS contact_phone,
+                         (SELECT COALESCE(SUM(p.amount_usdt), 0)
+                          FROM (
+                            SELECT DISTINCT r.purchase_tx_hash
+                            FROM referrals r
+                            WHERE LOWER(r.referrer_wallet) = LOWER(u.wallet_address)
+                          ) credited
+                          JOIN purchases p ON p.tx_hash = credited.purchase_tx_hash
+                          WHERE p.chain_id > 0 AND p.amount_usdt > 0
+                            AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+                            AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+                         ) AS sales_all_time_usdt,
+                         (SELECT COALESCE(SUM(p.amount_usdt), 0)
+                          FROM (
+                            SELECT DISTINCT r.purchase_tx_hash
+                            FROM referrals r
+                            WHERE LOWER(r.referrer_wallet) = LOWER(u.wallet_address)
+                          ) credited
+                          JOIN purchases p ON p.tx_hash = credited.purchase_tx_hash
+                          WHERE p.chain_id > 0 AND p.amount_usdt > 0
+                            AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+                            AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+                            AND DATE(p.created_at) >= DATE('now', 'start of month')
+                         ) AS sales_month_usdt
                    FROM users u LEFT JOIN referral_settings rs ON rs.id = 1
                    LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(u.wallet_address)
                   LEFT JOIN business_development_crm crm ON LOWER(crm.creator_wallet) = LOWER(u.wallet_address)
@@ -7662,6 +7658,7 @@ app.get('/api/admin/business-development/staff', requireWalletSession, requireAd
             active_shift.started_at AS active_shift_started_at,
             active_shift.active_seconds AS active_shift_active_seconds,
             active_shift.inactive_seconds AS active_shift_inactive_seconds,
+            COALESCE(sales_target.target_usdt, 0) AS monthly_sales_target_usdt,
             staff_activity_summary.last_staff_activity,
             (SELECT activity.action FROM staff_activity_events activity
              WHERE LOWER(activity.wallet_address) = LOWER(s.wallet_address)
@@ -7669,11 +7666,53 @@ app.get('/api/admin/business-development/staff', requireWalletSession, requireAd
      FROM business_development_officers s
      LEFT JOIN active_shifts active_shift ON LOWER(active_shift.wallet_address) = LOWER(s.wallet_address)
      LEFT JOIN staff_activity_summary ON LOWER(staff_activity_summary.wallet_address) = LOWER(s.wallet_address)
+     LEFT JOIN business_development_sales_targets sales_target
+       ON LOWER(sales_target.officer_wallet) = LOWER(s.wallet_address)
+       AND sales_target.month = STRFTIME('%Y-%m', 'now')
      ORDER BY s.created_at DESC`,
     [],
     (err, staff) => {
       if (err) return res.status(500).json({ error: 'Unable to load Business Development staff.' });
       res.json({ staff: staff || [] });
+    }
+  );
+});
+
+app.post('/api/admin/business-development/sales-target', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
+  const officerWallet = typeof req.body?.officer_wallet === 'string'
+    ? normalizeWalletAddress(req.body.officer_wallet.trim())
+    : '';
+  const targetUsdt = Number(req.body?.target_usdt);
+  if (!officerWallet || !Number.isFinite(targetUsdt) || targetUsdt < 0 || targetUsdt > 1000000000) {
+    return res.status(400).json({ error: 'Choose a Business Development employee and a target from 0 to 1,000,000,000 USDT.' });
+  }
+  db.get(
+    `SELECT wallet_address FROM business_development_staff
+     WHERE ${getWalletAddressPredicate('wallet_address', officerWallet)} AND active = 1
+     UNION ALL
+     SELECT a.wallet_address FROM custom_staff_assignments a
+     JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
+     JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
+     WHERE ${getWalletAddressPredicate('a.wallet_address', officerWallet)} AND a.active = 1
+     LIMIT 1`,
+    [officerWallet, officerWallet],
+    (staffErr, staff) => {
+      if (staffErr) return res.status(500).json({ error: 'Unable to verify the Business Development employee.' });
+      if (!staff) return res.status(404).json({ error: 'Active Business Development employee not found.' });
+      const month = new Date().toISOString().slice(0, 7);
+      db.run(
+        `INSERT INTO business_development_sales_targets
+         (officer_wallet, month, target_usdt, set_by, updated_at)
+         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(officer_wallet, month) DO UPDATE SET
+           target_usdt = excluded.target_usdt, set_by = excluded.set_by,
+           updated_at = CURRENT_TIMESTAMP`,
+        [staff.wallet_address, month, Math.round(targetUsdt * 100) / 100, req.walletAddress],
+        err => {
+          if (err) return res.status(500).json({ error: 'Unable to save the monthly Business Development sales target.' });
+          res.json({ success: true, month, target_usdt: Math.round(targetUsdt * 100) / 100 });
+        }
+      );
     }
   );
 });
@@ -7706,9 +7745,18 @@ app.post('/api/admin/business-development/staff/action', sensitiveLimiter, requi
            ON CONFLICT(wallet_address) DO UPDATE SET active = 1,
              updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
           [wallet, req.walletAddress, req.walletAddress],
-          saveErr => saveErr
-            ? rollback(500, 'Unable to add Business Development staff wallet.')
-            : audit()
+          saveErr => {
+            if (saveErr) return rollback(500, 'Unable to add Business Development staff wallet.');
+            const inviteCode = `BD-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+            db.run(
+              `INSERT OR IGNORE INTO business_development_invite_codes (officer_wallet, code)
+               VALUES (?, ?)`,
+              [wallet, inviteCode],
+              inviteErr => inviteErr
+                ? rollback(500, 'Unable to prepare the new employee invitation link.')
+                : audit()
+            );
+          }
         );
       }
       db.run(
@@ -7728,7 +7776,47 @@ app.post('/api/admin/business-development/staff/action', sensitiveLimiter, requi
 
 app.get('/api/admin/business-development/creators', requireWalletSession, requireAdminSession, (req, res) => {
   db.all(
-    `SELECT u.wallet_address, u.username, u.discount_code,
+    `WITH RECURSIVE network(root_wallet, officer_wallet, wallet_address, depth, path) AS (
+       SELECT assignment.creator_wallet, assignment.officer_wallet, assignment.creator_wallet,
+              0, ',' || LOWER(assignment.creator_wallet) || ','
+       FROM business_development_creator_assignments assignment
+       UNION ALL
+       SELECT network.root_wallet, network.officer_wallet, child.wallet_address,
+              network.depth + 1, network.path || LOWER(child.wallet_address) || ','
+       FROM network
+       JOIN users child ON LOWER(child.referred_by) = LOWER(network.wallet_address)
+       WHERE network.depth < 32
+         AND instr(network.path, ',' || LOWER(child.wallet_address) || ',') = 0
+         AND NOT EXISTS (
+           SELECT 1 FROM business_development_creator_assignments other
+           WHERE LOWER(other.creator_wallet) = LOWER(child.wallet_address)
+             AND LOWER(other.officer_wallet) != LOWER(network.officer_wallet)
+         )
+     ),
+     attributed_sales AS (
+       SELECT DISTINCT network.root_wallet, network.officer_wallet,
+              p.tx_hash, p.amount_usdt, DATE(p.created_at) AS purchase_day
+       FROM network
+       JOIN purchases p ON LOWER(p.wallet_address) = LOWER(network.wallet_address)
+       WHERE network.depth > 0 AND p.chain_id > 0 AND p.amount_usdt > 0
+         AND UPPER(COALESCE(p.payment_asset, 'USDT')) IN ('USDT', 'USDC')
+         AND SUBSTR(LOWER(p.tx_hash), 1, 5) NOT IN ('free_', 'pass_')
+         AND EXISTS (
+           SELECT 1 FROM referrals r
+           WHERE r.purchase_tx_hash = p.tx_hash
+             AND LOWER(r.referrer_wallet) = LOWER(network.root_wallet)
+         )
+     ),
+     creator_sales AS (
+       SELECT root_wallet, officer_wallet,
+              COUNT(DISTINCT tx_hash) AS all_time_sales_count,
+              COALESCE(SUM(amount_usdt), 0) AS all_time_sales_usdt,
+              COUNT(DISTINCT CASE WHEN purchase_day >= DATE('now', 'start of month') THEN tx_hash END) AS monthly_sales_count,
+              COALESCE(SUM(CASE WHEN purchase_day >= DATE('now', 'start of month') THEN amount_usdt ELSE 0 END), 0) AS monthly_sales_usdt
+       FROM attributed_sales
+       GROUP BY LOWER(root_wallet), LOWER(officer_wallet)
+     )
+     SELECT u.wallet_address, u.username, u.discount_code,
             COALESCE(u.level_one_pct_override, rs.level_one_pct, 2) AS referral_pct,
             ca.status AS creator_status, assignment.officer_wallet,
             officer.username AS officer_username,
@@ -7740,6 +7828,10 @@ app.get('/api/admin/business-development/creators', requireWalletSession, requir
             COALESCE(tasks.open_task_count, 0) AS open_task_count,
             COALESCE(tasks.overdue_task_count, 0) AS overdue_task_count,
             tasks.next_follow_up,
+            COALESCE(creator_sales.all_time_sales_count, 0) AS all_time_sales_count,
+            COALESCE(creator_sales.all_time_sales_usdt, 0) AS all_time_sales_usdt,
+            COALESCE(creator_sales.monthly_sales_count, 0) AS monthly_sales_count,
+            COALESCE(creator_sales.monthly_sales_usdt, 0) AS monthly_sales_usdt,
             (SELECT task.title FROM business_development_tasks task
              WHERE LOWER(task.creator_wallet) = LOWER(u.wallet_address)
                AND LOWER(task.officer_wallet) = LOWER(assignment.officer_wallet)
@@ -7761,6 +7853,8 @@ app.get('/api/admin/business-development/creators', requireWalletSession, requir
        GROUP BY LOWER(creator_wallet), LOWER(officer_wallet)
      ) tasks ON LOWER(tasks.creator_wallet) = LOWER(u.wallet_address)
        AND LOWER(tasks.officer_wallet) = LOWER(assignment.officer_wallet)
+     LEFT JOIN creator_sales ON LOWER(creator_sales.root_wallet) = LOWER(u.wallet_address)
+       AND LOWER(creator_sales.officer_wallet) = LOWER(assignment.officer_wallet)
      WHERE u.username IS NOT NULL
      ORDER BY overdue_task_count DESC, next_follow_up IS NULL, next_follow_up, u.username COLLATE NOCASE LIMIT 500`,
     [],

@@ -1295,6 +1295,7 @@
                 <p class="support-note">Your assigned creator portfolio, confirmed referral sales, private notes, and creator conversations.</p>
             </div>
             <div id="bd-crm-summary" class="bd-crm-summary" aria-live="polite"></div>
+            <div id="bd-sales-goal" class="bd-sales-goal"></div>
             <div class="bd-workspace-grid">
                 <div class="card bd-presence-card">
                     <div class="card-title">Shift &amp; availability</div>
@@ -1326,8 +1327,8 @@
             </div>
             <div class="card">
                 <div class="card-title">Creator invitation link</div>
-                <p class="support-note">Share this link with prospective creators. Their profile signup is attributed to your portfolio; existing assignments cannot be silently transferred.</p>
-                <div class="plans-promo-entry"><input id="bd-invite-link" type="text" readonly aria-label="Your Business Development creator invitation link"><button id="bd-copy-invite-link" class="btn-wallet" type="button">Copy link</button></div>
+                <p class="support-note">This private invitation code attributes the influencer to your staff account without exposing a wallet or employee ID. Their tracked discount-code sales and referral-community sales roll up to your portfolio.</p>
+                <div class="plans-promo-entry"><input id="bd-invite-link" type="text" readonly placeholder="Preparing your secure invitation link…" aria-label="Your Business Development creator invitation link"><button id="bd-copy-invite-link" class="btn-wallet" type="button" disabled>Copy link</button></div>
                 <p id="bd-invite-feedback" class="support-feedback" role="status" aria-live="polite"></p>
             </div>
             <div class="bd-workspace-grid bd-portfolio-grid">
@@ -1394,35 +1395,151 @@
         <section id="adminView" class="view-panel workspace-view admin-console">
             <div class="app-page-heading">
                 <div><span class="battlepass-eyebrow">WORKSPACE MANAGEMENT</span><h1>Admin control</h1></div>
-                <p class="support-note">Choose an area to manage platform operations, users, payouts, and content.</p>
+                <p class="support-note">Every administration tool is grouped by function. Counts mark queues that need attention.</p>
             </div>
-            <div class="admin-section-tabs app-section-tabs" role="tablist" aria-label="Admin sections">
-                <button id="admin-operations-tab" class="admin-section-tab active" role="tab" aria-selected="true" aria-controls="admin-operations-panel" onclick="switchAdminSection('admin-operations-panel')">Operations</button>
-                <button id="admin-support-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="admin-support-inbox-panel" onclick="switchAdminSection('admin-support-inbox-panel')">Support inbox <span id="admin-support-tab-badge" class="admin-tab-badge" hidden></span></button>
-                <button id="admin-creators-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="admin-creators-panel" onclick="switchAdminSection('admin-creators-panel')">Creators &amp; Promos</button>
-                <button id="admin-battlepass-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="admin-battlepass-panel" onclick="switchAdminSection('admin-battlepass-panel')">BlastrrPass</button>
-                <button id="admin-maintenance-tab" class="admin-section-tab" role="tab" aria-selected="false" aria-controls="admin-maintenance-panel" onclick="switchAdminSection('admin-maintenance-panel')">Maintenance</button>
-            </div>
+            <div class="admin-workspace-layout">
+                <aside class="admin-tools-sidebar">
+                    <div class="admin-tools-heading"><strong>Admin shortcuts</strong><span>Jump straight to a task</span></div>
+                    <nav class="admin-tools-menu" aria-label="Admin functions">
+                        <button class="admin-menu-link active" type="button" data-admin-destination="admin-operations-panel" aria-current="page">
+                            <span class="admin-menu-link-copy"><strong>Operations overview</strong><small>Platform activity and totals</small></span>
+                        </button>
+                        <details class="admin-menu-group">
+                            <summary>Money &amp; risk <span id="admin-menu-badge-money" class="admin-menu-badge" hidden></span></summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-payout-queue-card">
+                                <span class="admin-menu-link-copy"><strong>Payout queue</strong><small>Review requests and record payments</small></span>
+                                <span id="admin-menu-badge-payouts" class="admin-menu-badge" hidden></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-hedging-review">
+                                <span class="admin-menu-link-copy"><strong>Hedging alerts</strong><small>Review frozen accounts</small></span>
+                                <span id="admin-menu-badge-hedging" class="admin-menu-badge" hidden></span>
+                            </button>
+                        </details>
+                        <details class="admin-menu-group">
+                            <summary>Users &amp; accounts</summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-user-search-card">
+                                <span class="admin-menu-link-copy"><strong>User lookup</strong><small>Access, balances, accounts, login IPs</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-plan-management">
+                                <span class="admin-menu-link-copy"><strong>Account plans</strong><small>Create, edit, or deactivate plans</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-demo-accounts-card">
+                                <span class="admin-menu-link-copy"><strong>Demo accounts</strong><small>Set eligibility, balance, and expiry</small></span>
+                            </button>
+                        </details>
+                        <details class="admin-menu-group">
+                            <summary>Support &amp; workforce <span id="admin-menu-badge-support" class="admin-menu-badge" hidden></span></summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-support-inbox-panel">
+                                <span class="admin-menu-link-copy"><strong>Support inbox</strong><small>Unread customer conversations</small></span>
+                                <span id="admin-menu-badge-inbox" class="admin-menu-badge" hidden></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-review-list">
+                                <span class="admin-menu-link-copy"><strong>Review moderation</strong><small>Publish or hide customer reviews</small></span>
+                                <span id="admin-menu-badge-reviews" class="admin-menu-badge" hidden></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-staff-role-assignments">
+                                <span class="admin-menu-link-copy"><strong>Staff roles &amp; access</strong><small>Assign employees and workspaces</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-custom-role-list">
+                                <span class="admin-menu-link-copy"><strong>Custom role definitions</strong><small>Create and edit staff permissions</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="staffActivityView">
+                                <span class="admin-menu-link-copy"><strong>Shift &amp; staff activity</strong><small>Monitor shifts and recorded actions</small></span>
+                            </button>
+                        </details>
+                        <details class="admin-menu-group">
+                            <summary>Creators &amp; growth <span id="admin-menu-badge-growth" class="admin-menu-badge" hidden></span></summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-crm-card">
+                                <span class="admin-menu-link-copy"><strong>Business Development CRM</strong><small>Pipeline, sales, targets, follow-ups</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-crm-pipeline">
+                                <span class="admin-menu-link-copy"><strong>Lead pipeline</strong><small>Review and update creator prospects</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-staff-card">
+                                <span class="admin-menu-link-copy"><strong>Creator assignments</strong><small>Manage employees and portfolios</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-staff-list">
+                                <span class="admin-menu-link-copy"><strong>Employee portfolios</strong><small>Review assigned Business Developers</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-creators-list">
+                                <span class="admin-menu-link-copy"><strong>Creator network</strong><small>Review onboarded creators and sales</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-creator-applications-card">
+                                <span class="admin-menu-link-copy"><strong>Creator applications</strong><small>Approve creators and set bonuses</small></span>
+                                <span id="admin-menu-badge-applications" class="admin-menu-badge" hidden></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-creator-applications">
+                                <span class="admin-menu-link-copy"><strong>Application review queue</strong><small>Work through pending creator requests</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-promo-requests-card">
+                                <span class="admin-menu-link-copy"><strong>Promo account requests</strong><small>Approve or reject employee requests</small></span>
+                                <span id="admin-menu-badge-promo-requests" class="admin-menu-badge" hidden></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-promo-requests">
+                                <span class="admin-menu-link-copy"><strong>Promo request queue</strong><small>Review outstanding account requests</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-level-two-card">
+                                <span class="admin-menu-link-copy"><strong>Referral commission defaults</strong><small>Set level-one and level-two rates</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-creator-search-card">
+                                <span class="admin-menu-link-copy"><strong>User referral rates</strong><small>Set individual referral commissions</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-promo-code-card">
+                                <span class="admin-menu-link-copy"><strong>Free account codes</strong><small>Issue and review one-time codes</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-promo-code-list">
+                                <span class="admin-menu-link-copy"><strong>Issued code list</strong><small>Review claim and expiry status</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-staff-ip-security-card">
+                                <span class="admin-menu-link-copy"><strong>Staff IP monitoring</strong><small>Review shared-IP alerts</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-staff-ip-alerts">
+                                <span class="admin-menu-link-copy"><strong>Shared IP alerts</strong><small>Review flagged staff access</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-conversations-card">
+                                <span class="admin-menu-link-copy"><strong>Creator conversations</strong><small>Read and send admin messages</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-conversation-list">
+                                <span class="admin-menu-link-copy"><strong>Conversation inbox</strong><small>Open current creator threads</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-bd-notes-list">
+                                <span class="admin-menu-link-copy"><strong>CRM notes</strong><small>Review internal relationship notes</small></span>
+                            </button>
+                        </details>
+                        <details class="admin-menu-group">
+                            <summary>BlastrrPass</summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-settings-card">
+                                <span class="admin-menu-link-copy"><strong>Code discounts</strong><small>Set creator and legacy discounts</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-shop-card">
+                                <span class="admin-menu-link-copy"><strong>Reward packs &amp; catalog</strong><small>Manage pack odds, caps, and rewards</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-promotion-card">
+                                <span class="admin-menu-link-copy"><strong>Promotional pack distribution</strong><small>Issue packs to eligible users</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-plan-rewards-card">
+                                <span class="admin-menu-link-copy"><strong>Purchase rewards</strong><small>Configure XP and points by plan</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-level-titles-card">
+                                <span class="admin-menu-link-copy"><strong>Level titles</strong><small>Edit names earned by XP</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-built-in-tasks-card">
+                                <span class="admin-menu-link-copy"><strong>Activity rewards</strong><small>Configure verified task rewards</small></span>
+                            </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-battlepass-custom-tasks-card">
+                                <span class="admin-menu-link-copy"><strong>Social tasks</strong><small>Create periodic community tasks</small></span>
+                            </button>
+                        </details>
+                        <details class="admin-menu-group">
+                            <summary>Platform</summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-maintenance-panel">
+                                <span class="admin-menu-link-copy"><strong>Maintenance mode</strong><small>Take pages offline with a notice</small></span>
+                            </button>
+                        </details>
+                    </nav>
+                </aside>
+                <div class="admin-workspace-content">
             <div id="admin-operations-panel" class="admin-section-panel">
-            <nav class="admin-quick-actions" aria-label="Admin quick actions">
-                <div class="admin-quick-action-group">
-                    <h2>Money &amp; risk</h2>
-                    <a class="admin-quick-action" href="#admin-payout-queue-card">Review payouts <span>Approve, reject, and record payments</span></a>
-                    <a class="admin-quick-action" href="#admin-hedging-review">Hedging alerts <span>Investigate flagged accounts</span></a>
-                </div>
-                <div class="admin-quick-action-group">
-                    <h2>Users &amp; accounts</h2>
-                    <a class="admin-quick-action" href="#admin-user-search-card">Find a user <span>Review access, accounts, and login IPs</span></a>
-                    <a class="admin-quick-action" href="#admin-plan-management">Manage plans <span>Edit account plans for sale</span></a>
-                </div>
-                <div class="admin-quick-action-group">
-                    <h2>Community &amp; support</h2>
-                    <button class="admin-quick-action" type="button" onclick="switchAdminSection('admin-support-inbox-panel')">Support inbox <span>Read and respond to customer requests</span></button>
-                    <button class="admin-quick-action" type="button" onclick="switchView('staffActivityView')">Staff activity <span>Review employee shifts and recorded actions</span></button>
-                    <a class="admin-quick-action" href="#admin-support-staff-management">Staff roles <span>Assign built-in and custom workspace access</span></a>
-                    <a class="admin-quick-action" href="#admin-review-management">Review moderation <span>Publish or hide reviews</span></a>
-                </div>
-            </nav>
             <div class="admin-dashboard-grid" aria-label="Operations summary">
                 <article class="admin-dashboard-metric"><span>Active wallet sessions</span><strong id="admin-active-wallets">—</strong></article>
                 <article class="admin-dashboard-metric"><span>Wallets connected (tracked)</span><strong id="admin-all-time-wallets">—</strong></article>
@@ -1567,7 +1684,7 @@
                 </div>
             </div>
             <div id="admin-creators-panel" class="admin-section-panel" role="tabpanel" hidden>
-                <div class="card">
+                <div id="admin-bd-crm-card" class="card">
                     <div class="bd-admin-crm-heading"><div class="card-title">Business Development CRM overview</div><div><button class="btn-wallet" type="button" onclick="loadAdminBusinessDevelopment()">Refresh overview</button> <button class="btn-wallet" type="button" onclick="switchView('staffActivityView')">Detailed staff activity</button></div></div>
                     <p class="support-note">Monitor employee portfolios, pipeline stages, contact records, and overdue follow-ups. Admin visibility is read-only here; assignment and employee CRM edits stay in their respective controls.</p>
                     <div id="admin-bd-crm-summary" class="bd-admin-crm-summary" aria-live="polite"></div>
@@ -1583,7 +1700,7 @@
                     </div>
                     <div id="admin-bd-crm-pipeline" class="support-card-list"><p class="account-chart-empty">Loading CRM overview…</p></div>
                 </div>
-                <div class="card">
+                <div id="admin-bd-staff-card" class="card">
                     <div class="card-title">Business Development staff and creator assignments</div>
                     <p class="support-note">Assign Business Development or a custom role with the Business Development workspace using Staff roles in Operations. Assign each creator to one officer; only that officer and admins can see their internal notes and conversation.</p>
                     <div id="admin-bd-staff-list" class="support-card-list"><p class="account-chart-empty">Loading Business Development staff…</p></div>
@@ -1595,7 +1712,7 @@
                     <p id="admin-bd-assignment-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                     <div id="admin-bd-creators-list" class="support-card-list"><p class="account-chart-empty">Loading creator assignments…</p></div>
                 </div>
-                <div class="card">
+                <div id="admin-staff-ip-security-card" class="card">
                     <div class="card-title">Staff IP security</div>
                     <p class="support-note">Enable shared-IP monitoring to alert admins when a staff wallet and trader wallet sign in from the same IP. This setting never blocks sign-ins or takes other automatic action.</p>
                     <form id="admin-staff-ip-security-form" class="admin-search-form">
@@ -1606,12 +1723,12 @@
                     <h3>Shared staff and trader IP alerts</h3>
                     <div id="admin-staff-ip-alerts" class="support-card-list"><p class="account-chart-empty">Loading shared-IP alerts…</p></div>
                 </div>
-                <div class="card">
+                <div id="admin-bd-promo-requests-card" class="card">
                     <div class="card-title">Free promo account requests</div>
                     <p class="support-note">Review creator and BD requests, then issue one-time codes for the selected account plan.</p>
                     <div id="admin-bd-promo-requests" class="support-card-list"><p class="account-chart-empty">Loading promo requests…</p></div>
                 </div>
-                <div class="card">
+                <div id="admin-bd-conversations-card" class="card">
                     <div class="card-title">Business Development conversations</div>
                     <p class="support-note">Administrator oversight of private creator conversations. Internal officer notes are available only in the assigned officer workspace and admin controls.</p>
                     <div class="bd-admin-messages-grid">
@@ -1632,7 +1749,7 @@
                     </div>
                     <p id="admin-bd-message-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                 </div>
-                <div class="card">
+                <div id="admin-level-two-card" class="card">
                     <div class="card-title">General referral commissions</div>
                     <p class="support-note">These default rates apply to users without a user-specific rate. Personal rates below override the general rates for future purchases.</p>
                     <form id="admin-level-two-form" class="admin-search-form">
@@ -1648,14 +1765,14 @@
                     </form>
                     <p id="admin-level-two-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                 </div>
-                <div class="card admin-creator-applications-card">
+                <div id="admin-creator-applications-card" class="card admin-creator-applications-card">
                     <div class="card-title">Creator applications</div>
                     <p class="support-note">Review community details and approve creators with a custom referral bonus. Changes apply to future referrals.</p>
                     <div id="admin-creator-applications" class="support-card-list">
                         <p class="account-chart-empty">Creator applications will appear here.</p>
                     </div>
                 </div>
-                <div class="card">
+                <div id="admin-creator-search-card" class="card">
                     <div class="card-title">User-specific referral commissions</div>
                     <p class="support-note">Search a username to view and set that user's level-1 and level-2 rates from 0% to 100%. These personal rates apply to future referrals only.</p>
                     <form id="admin-creator-search-form" class="admin-search-form">
@@ -1669,7 +1786,7 @@
                         <p class="account-chart-empty">Search for a username to manage its commission rates.</p>
                     </div>
                 </div>
-                <div class="card admin-promo-management">
+                <div id="admin-promo-code-card" class="card admin-promo-management">
                     <div class="card-title">One-time free account codes</div>
                     <p class="support-note">Choose a plan to create a code that can be redeemed once for a free account.</p>
                     <form id="admin-promo-code-form" class="admin-search-form">
@@ -1688,7 +1805,7 @@
                 </div>
             </div>
             <div id="admin-battlepass-panel" class="admin-section-panel" role="tabpanel" hidden>
-                <div class="card">
+                <div id="admin-demo-accounts-card" class="card">
                     <div class="card-title">Standard demo accounts</div>
                     <p class="support-note">Issue one rule-free demo account after profile completion (default starting and reset balance: $100,000). Accounts expire after the configured number of days. Turning this feature off immediately deletes demo accounts and their demo trading history.</p>
                     <form id="admin-demo-accounts-form" class="admin-search-form">
@@ -1707,7 +1824,7 @@
                     </form>
                     <p id="admin-demo-accounts-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                 </div>
-                <div class="card">
+                <div id="admin-battlepass-settings-card" class="card">
                     <div class="card-title">Discount for applied creator and legacy codes</div>
                     <p class="support-note">This discount is applied only after a buyer enters and applies a creator or legacy Battle Pass code. Without a code, checkout charges the full account price. Reward-pack discount certificates replace other codes.</p>
                     <form id="admin-battlepass-settings-form" class="admin-search-form">
@@ -1719,7 +1836,7 @@
                     </form>
                     <p id="admin-battlepass-settings-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                 </div>
-                <div class="card battlepass-admin-shop">
+                <div id="admin-battlepass-shop-card" class="card battlepass-admin-shop">
                     <div class="card-title">Reward shop · Packs and rewards</div>
                     <nav class="admin-section-tabs" aria-label="Battle Pass reward shop management">
                         <button type="button" class="admin-section-tab active" data-battlepass-admin-tab="packs" aria-selected="true">Packs</button>
@@ -1763,7 +1880,7 @@
                         <div id="admin-battlepass-reward-list" class="battlepass-admin-shop-list"></div>
                     </section>
                 </div>
-                <div class="card admin-battlepass-settings">
+                <div id="admin-battlepass-promotion-card" class="card admin-battlepass-settings">
                     <div class="card-title">Promotional pack distribution</div>
                     <p class="support-note">Issue one unopened pack to every currently eligible trader or to up to 100 selected eligible users. Each recipient opens the same pack for an independently randomized reward.</p>
                     <div class="battlepass-promotion-controls">
@@ -1789,22 +1906,22 @@
                     </div>
                     <p id="admin-battlepass-promotion-feedback" class="support-feedback" role="status" aria-live="polite"></p>
                 </div>
-                <div class="card admin-battlepass-settings">
+                <div id="admin-battlepass-plan-rewards-card" class="card admin-battlepass-settings">
                     <div class="card-title">XP and points per plan purchased</div>
                     <p class="support-note">Awards are credited once after each verified paid purchase. Free 100%-off reward-code redemptions do not grant purchase XP or points.</p>
                     <div id="admin-battlepass-plan-rewards" class="battlepass-admin-list"></div>
                 </div>
-                <div class="card admin-battlepass-settings">
+                <div id="admin-battlepass-level-titles-card" class="card admin-battlepass-settings">
                     <div class="card-title">Level titles</div>
                     <p class="support-note">All twelve levels unlock at 10,000 XP intervals, up to 120,000 XP. Admins can update the title awarded at each level.</p>
                     <div id="admin-battlepass-level-titles" class="battlepass-admin-level-grid"></div>
                 </div>
-                <div class="card admin-battlepass-settings">
+                <div id="admin-battlepass-built-in-tasks-card" class="card admin-battlepass-settings">
                     <div class="card-title">Fixed activity rewards</div>
                     <p class="support-note">Built-in trade, journal, verified purchase, withdrawal, and review tasks award XP and points when their activity is verified. Admins can adjust the fixed task rewards here.</p>
                     <div id="admin-battlepass-built-in-tasks" class="battlepass-admin-list"></div>
                 </div>
-                <div class="card admin-battlepass-settings">
+                <div id="admin-battlepass-custom-tasks-card" class="card admin-battlepass-settings">
                     <div class="card-title">Custom social tasks</div>
                     <p class="support-note">Create ad hoc social tasks with daily, weekly, or monthly limits and an X post URL to embed. Users earn the reward immediately when opening the task link.</p>
                     <form id="admin-battlepass-task-form" class="admin-search-form admin-task-form">
@@ -1870,6 +1987,8 @@
                     </div>
                     <button id="admin-maintenance-save" class="btn-wallet" type="button">Save maintenance settings</button>
                     <p id="admin-maintenance-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </div>
+            </div>
                 </div>
             </div>
         </section>

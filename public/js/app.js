@@ -173,6 +173,8 @@ let connectedWallet = null;
         let currentWalletIsAdmin = false;
         let currentWalletIsSupport = false;
         let currentWalletIsBusinessDevelopment = false;
+        let currentWalletIsDirectSupport = false;
+        let currentWalletIsDirectBusinessDevelopment = false;
         let currentCustomStaffRole = null;
         let currentWalletCanReviewStaffActivity = false;
         let staffShiftState = null;
@@ -199,6 +201,8 @@ let connectedWallet = null;
         let businessDevelopmentCreators = [];
         let businessDevelopmentSelectedCreator = null;
         let businessDevelopmentSegment = 'leads';
+        let businessDevelopmentSalesTargetUsdt = 0;
+        let adminBusinessDevelopmentStaff = [];
         let adminBusinessDevelopmentCreators = [];
         let adminBusinessDevelopmentConversationId = null;
         let adminBusinessDevelopmentCreatorWallet = null;
@@ -575,6 +579,7 @@ let connectedWallet = null;
             updatePayoutOptions('referral');
             document.getElementById('wallet-login-type')?.addEventListener('change', updateWalletConnectionControls);
             document.getElementById('wallet-add-type')?.addEventListener('change', updateWalletConnectionControls);
+            document.querySelector('.admin-tools-menu')?.addEventListener('click', handleAdminMenuClick);
             document.getElementById('account-payout-network')?.addEventListener('change', () => updatePayoutOptions('account'));
             document.getElementById('account-payout-network')?.addEventListener('change', updateWithdrawalPayoutSummary);
             document.getElementById('account-payout-asset')?.addEventListener('change', updateWithdrawalPayoutSummary);
@@ -3189,9 +3194,8 @@ let connectedWallet = null;
                 return;
             }
             if (profileOnboardingPending && viewId !== 'profileView') viewId = 'profileView';
-            if (!currentCustomStaffRole && currentWalletIsSupport && !currentWalletIsAdmin) viewId = 'supportStaffView';
-            if (!currentCustomStaffRole && currentWalletIsBusinessDevelopment && !currentWalletIsAdmin) viewId = 'businessDevelopmentView';
-            if (currentCustomStaffRole && !currentWalletIsAdmin) {
+            if (currentCustomStaffRole && !currentWalletIsAdmin &&
+                !currentWalletIsDirectSupport && !currentWalletIsDirectBusinessDevelopment) {
                 const canOpenSupport = currentCustomStaffRole.views.some(view => ['support_tickets', 'support_reviews'].includes(view));
                 const canOpenBusinessDevelopment = currentCustomStaffRole.views.includes('business_development');
                 const canReviewStaffActivity = currentCustomStaffRole.views.includes('staff_activity');
@@ -3245,9 +3249,12 @@ let connectedWallet = null;
                 loadAdminTickets();
                 loadAdminReviews();
                 loadAdminStaffRoles();
+                loadAdminCreatorApplications();
                 if (document.getElementById('admin-creators-panel')?.hidden === false) {
-                    loadAdminCreatorApplications();
                     loadAdminPromoManagement();
+                    loadAdminBusinessDevelopment();
+                } else {
+                    loadAdminBusinessDevelopmentPromoRequests();
                 }
                 if (document.getElementById('admin-battlepass-panel')?.hidden === false) loadAdminBattlePass();
                 if (document.getElementById('admin-maintenance-panel')?.hidden === false) loadAdminMaintenanceSettings();
@@ -3302,23 +3309,28 @@ let connectedWallet = null;
             if (message) message.textContent = maintenanceMessage || 'This service is temporarily unavailable while we make updates.';
         }
 
-        function switchAdminSection(panelId) {
+        function switchAdminSection(panelId, destinationId = panelId) {
             const sections = [
-                ['admin-operations-panel', 'admin-operations-tab'],
-                ['admin-support-inbox-panel', 'admin-support-tab'],
-                ['admin-creators-panel', 'admin-creators-tab'],
-                ['admin-battlepass-panel', 'admin-battlepass-tab'],
-                ['admin-maintenance-panel', 'admin-maintenance-tab']
+                'admin-operations-panel',
+                'admin-support-inbox-panel',
+                'admin-creators-panel',
+                'admin-battlepass-panel',
+                'admin-maintenance-panel'
             ];
-            if (!sections.some(([id]) => id === panelId)) return;
-            sections.forEach(([id, tabId]) => {
+            if (!sections.includes(panelId)) return;
+            sections.forEach(id => {
                 const selected = id === panelId;
                 const panel = document.getElementById(id);
-                const tab = document.getElementById(tabId);
                 if (panel) panel.hidden = !selected;
-                tab?.classList.toggle('active', selected);
-                tab?.setAttribute('aria-selected', String(selected));
             });
+            document.querySelectorAll('[data-admin-destination]').forEach(button => {
+                const selected = button.dataset.adminDestination === destinationId;
+                button.classList.toggle('active', selected);
+                if (selected) button.setAttribute('aria-current', 'page');
+                else button.removeAttribute('aria-current');
+            });
+            document.querySelector(`[data-admin-destination="${destinationId}"]`)
+                ?.closest('details')?.setAttribute('open', '');
             if (panelId === 'admin-creators-panel') {
                 loadAdminCreatorApplications();
                 loadAdminPromoManagement();
@@ -3329,8 +3341,68 @@ let connectedWallet = null;
             if (panelId === 'admin-maintenance-panel') loadAdminMaintenanceSettings();
         }
 
+        function switchAdminDestination(destinationId) {
+            const target = document.getElementById(destinationId);
+            if (!target) return;
+            if (destinationId === 'staffActivityView') {
+                switchView(destinationId);
+                return;
+            }
+            const panel = target.classList.contains('admin-section-panel')
+                ? target
+                : target.closest('.admin-section-panel');
+            if (!panel) return;
+            switchAdminSection(panel.id, destinationId);
+            if (target !== panel) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+                document.getElementById('adminView')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+
+        function handleAdminMenuClick(event) {
+            const button = event.target.closest('[data-admin-destination]');
+            if (!button) return;
+            button.closest('details')?.setAttribute('open', '');
+            switchAdminDestination(button.dataset.adminDestination);
+        }
+
+        const adminMenuBadgeCounts = {};
+
+        function setAdminMenuBadge(id, count) {
+            const value = Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0;
+            adminMenuBadgeCounts[id] = value;
+            const badge = document.getElementById(id);
+            if (badge) {
+                badge.textContent = value > 99 ? '99+' : String(value);
+                badge.hidden = value === 0;
+                badge.setAttribute('aria-hidden', 'true');
+                const owner = badge.closest('button, summary');
+                const label = owner?.querySelector('strong')?.textContent.trim() ||
+                    owner?.firstChild?.textContent?.trim() || 'Admin menu';
+                if (owner && value > 0) owner.setAttribute('aria-label', `${label}, ${value} item${value === 1 ? '' : 's'} need attention`);
+                else owner?.removeAttribute('aria-label');
+            }
+            const groups = {
+                'admin-menu-badge-money': ['admin-menu-badge-payouts', 'admin-menu-badge-hedging'],
+                'admin-menu-badge-support': ['admin-menu-badge-inbox', 'admin-menu-badge-reviews'],
+                'admin-menu-badge-growth': ['admin-menu-badge-applications', 'admin-menu-badge-promo-requests']
+            };
+            for (const [groupId, childIds] of Object.entries(groups)) {
+                const groupCount = childIds.reduce((total, childId) => total + (adminMenuBadgeCounts[childId] || 0), 0);
+                const groupBadge = document.getElementById(groupId);
+                if (!groupBadge) continue;
+                groupBadge.textContent = groupCount > 99 ? '99+' : String(groupCount);
+                groupBadge.hidden = groupCount === 0;
+                groupBadge.setAttribute('aria-hidden', 'true');
+                const summary = groupBadge.closest('summary');
+                const label = summary?.firstChild?.textContent?.trim() || 'Admin group';
+                if (summary && groupCount > 0) summary.setAttribute('aria-label', `${label}, ${groupCount} item${groupCount === 1 ? '' : 's'} need attention`);
+                else summary?.removeAttribute('aria-label');
+            }
+        }
+
         function setSupportStaffWorkspace(enabled) {
-            document.body.classList.toggle('support-staff-mode', enabled);
             const supportNav = document.getElementById('support-nav-item');
             const supportView = document.getElementById('supportStaffView');
             if (supportNav) supportNav.hidden = !enabled;
@@ -3344,7 +3416,6 @@ let connectedWallet = null;
         }
 
         function setBusinessDevelopmentWorkspace(enabled) {
-            document.body.classList.toggle('business-development-mode', enabled);
             const nav = document.getElementById('business-development-nav-item');
             const view = document.getElementById('businessDevelopmentView');
             if (nav) nav.hidden = !enabled;
@@ -5828,7 +5899,8 @@ let connectedWallet = null;
             setWalletLoginStatus('');
             const roles = await checkRole();
             adminOperationsLoaded = false;
-            if (roles?.isCustomStaff && roles.customStaffRole && !roles.isAdmin) {
+            if (roles?.isCustomStaff && roles.customStaffRole && !roles.isAdmin &&
+                !roles.isDirectSupportStaff && !roles.isDirectBusinessDevelopmentStaff) {
                 setProfileOnboardingPending(false);
                 setSupportStaffWorkspace(false);
                 setBusinessDevelopmentWorkspace(false);
@@ -5843,21 +5915,8 @@ let connectedWallet = null;
                 return;
             }
             setCustomStaffWorkspace(null);
-            if (roles?.isSupportStaff && !roles.isAdmin) {
-                setProfileOnboardingPending(false);
-                setBusinessDevelopmentWorkspace(false);
-                setSupportStaffWorkspace(true);
-                switchView('supportStaffView');
-                return;
-            }
-            setSupportStaffWorkspace(false);
-            if (roles?.isBusinessDevelopment && !roles.isAdmin) {
-                setProfileOnboardingPending(false);
-                setBusinessDevelopmentWorkspace(true);
-                switchView('businessDevelopmentView');
-                return;
-            }
-            setBusinessDevelopmentWorkspace(false);
+            setSupportStaffWorkspace(Boolean(roles?.isSupportStaff && !roles.isAdmin));
+            setBusinessDevelopmentWorkspace(Boolean(roles?.isBusinessDevelopment && !roles.isAdmin));
             await initializeDashboard();
             if (roles?.isAdmin) startAdminOperationsPolling();
             const accountsLoaded = await loadUserAccounts(connectedWallet);
@@ -6330,6 +6389,8 @@ let connectedWallet = null;
             clearAdminOperationsNotices();
             currentWalletIsSupport = false;
             currentWalletIsBusinessDevelopment = false;
+            currentWalletIsDirectSupport = false;
+            currentWalletIsDirectBusinessDevelopment = false;
             currentWalletCanReviewStaffActivity = false;
             setStaffShiftWorkspace(false, false);
             setCustomStaffWorkspace(null);
@@ -6425,7 +6486,12 @@ let connectedWallet = null;
                 if (!currentWalletIsAdmin) clearAdminOperationsNotices();
                 currentWalletIsSupport = Boolean(data.isSupportStaff) && !currentWalletIsAdmin;
                 currentWalletIsBusinessDevelopment = Boolean(data.isBusinessDevelopment) && !currentWalletIsAdmin;
-                currentCustomStaffRole = !currentWalletIsAdmin && data.isCustomStaff ? data.customStaffRole : null;
+                currentWalletIsDirectSupport = Boolean(data.isDirectSupportStaff) && !currentWalletIsAdmin;
+                currentWalletIsDirectBusinessDevelopment =
+                    Boolean(data.isDirectBusinessDevelopmentStaff) && !currentWalletIsAdmin;
+                currentCustomStaffRole = !currentWalletIsAdmin &&
+                    !currentWalletIsDirectSupport && !currentWalletIsDirectBusinessDevelopment &&
+                    data.isCustomStaff ? data.customStaffRole : null;
                 currentWalletCanReviewStaffActivity = currentWalletIsAdmin ||
                     Boolean(currentCustomStaffRole?.views.includes('staff_activity'));
                 setStaffShiftWorkspace(
@@ -6452,6 +6518,8 @@ let connectedWallet = null;
                     isAdmin: currentWalletIsAdmin,
                     isSupportStaff: currentWalletIsSupport,
                     isBusinessDevelopment: currentWalletIsBusinessDevelopment,
+                    isDirectSupportStaff: currentWalletIsDirectSupport,
+                    isDirectBusinessDevelopmentStaff: currentWalletIsDirectBusinessDevelopment,
                     isCustomStaff: Boolean(currentCustomStaffRole),
                     canReviewStaffActivity: currentWalletCanReviewStaffActivity,
                     customStaffRole: currentCustomStaffRole
@@ -6462,6 +6530,8 @@ let connectedWallet = null;
                 clearAdminOperationsNotices();
                 currentWalletIsSupport = false;
                 currentWalletIsBusinessDevelopment = false;
+                currentWalletIsDirectSupport = false;
+                currentWalletIsDirectBusinessDevelopment = false;
                 currentCustomStaffRole = null;
                 currentWalletCanReviewStaffActivity = false;
                 setStaffShiftWorkspace(false, false);
@@ -8368,6 +8438,11 @@ let connectedWallet = null;
                 setText('admin-approved-out-count', `${Number(metrics.approved_withdrawals || 0).toLocaleString()} approved payouts awaiting payment`);
                 setText('admin-open-tickets', Number(metrics.pending_tickets || 0).toLocaleString());
                 setText('admin-pending-reviews', Number(metrics.pending_reviews || 0).toLocaleString());
+                setAdminMenuBadge(
+                    'admin-menu-badge-payouts',
+                    Number(metrics.pending_withdrawals || 0) + Number(metrics.approved_withdrawals || 0)
+                );
+                setAdminMenuBadge('admin-menu-badge-reviews', Number(metrics.pending_reviews || 0));
                 const salesCaveat = document.getElementById('admin-sales-caveat');
                 if (salesCaveat) {
                     salesCaveat.hidden = !unpricedPurchases;
@@ -8651,19 +8726,31 @@ let connectedWallet = null;
             }).map(([label, value]) => `<a href="${escapeHTML(value)}" target="_blank" rel="noopener noreferrer">${label}</a>`).join('');
         }
 
+        function buildBusinessDevelopmentInviteUrl(origin, inviteCode) {
+            if (typeof inviteCode !== 'string' || !/^BD-[A-F0-9]{16}$/.test(inviteCode)) return '';
+            const onboardingUrl = new URL('/app.html', origin);
+            onboardingUrl.searchParams.set('bd', inviteCode);
+            onboardingUrl.searchParams.set('onboarding', 'creator');
+            return onboardingUrl.toString();
+        }
+
         async function loadBusinessDevelopmentWorkspace() {
             if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
             try {
                 const response = await walletFetch('/api/bd/workspace');
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load Business Development workspace.');
+                businessDevelopmentSalesTargetUsdt = Number(data.sales_target_usdt) || 0;
                 renderBusinessDevelopmentPresence(data.presence);
                 const inviteLink = document.getElementById('bd-invite-link');
+                const copyInviteButton = document.getElementById('bd-copy-invite-link');
+                const inviteFeedback = document.getElementById('bd-invite-feedback');
                 if (inviteLink) {
-                    const onboardingUrl = new URL('/', window.location.origin);
-                    onboardingUrl.searchParams.set('bd', data.invite_code);
-                    onboardingUrl.searchParams.set('onboarding', 'creator');
-                    inviteLink.value = onboardingUrl.toString();
+                    const onboardingUrl = buildBusinessDevelopmentInviteUrl(window.location.origin, data.invite_code);
+                    inviteLink.value = onboardingUrl || '';
+                    if (copyInviteButton) copyInviteButton.disabled = !onboardingUrl;
+                    if (!onboardingUrl && inviteFeedback) inviteFeedback.textContent = 'Your invitation code is unavailable. Refresh the workspace and try again.';
+                    else if (inviteFeedback) inviteFeedback.textContent = '';
                 }
                 const activityContainer = document.getElementById('bd-activity-list');
                 if (activityContainer) {
@@ -8757,14 +8844,30 @@ let connectedWallet = null;
             if (!container) return;
             const summary = document.getElementById('bd-crm-summary');
             const accounts = businessDevelopmentCreators.filter(creator => String(creator.creator_status || '').toUpperCase() === 'APPROVED').length;
+            const totalSales = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.network_value_usdt) || 0), 0);
+            const monthSales = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.monthly_sales_value_usdt) || 0), 0);
+            const monthSaleCount = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.monthly_sales_count) || 0), 0);
             const openTasks = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.open_task_count) || 0), 0);
             const overdueTasks = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.overdue_task_count) || 0), 0);
             if (summary) {
                 summary.innerHTML = `
                     <article><span>Leads</span><strong>${businessDevelopmentCreators.length - accounts}</strong></article>
                     <article><span>Accounts</span><strong>${accounts}</strong></article>
+                    <article><span>Total attributed sales</span><strong>${formatBusinessDevelopmentMoney(totalSales)}</strong></article>
+                    <article><span>Sales this month</span><strong>${formatBusinessDevelopmentMoney(monthSales)}</strong><small>${monthSaleCount} recorded sales</small></article>
                     <article><span>Open follow-ups</span><strong>${openTasks}</strong></article>
                     <article class="${overdueTasks ? 'has-alert' : ''}"><span>Overdue follow-ups</span><strong>${overdueTasks}</strong></article>`;
+            }
+            const goal = document.getElementById('bd-sales-goal');
+            if (goal) {
+                if (businessDevelopmentSalesTargetUsdt > 0) {
+                    const progress = Math.min(100, monthSales / businessDevelopmentSalesTargetUsdt * 100);
+                    goal.innerHTML = `<div class="bd-sales-goal-heading"><strong>Monthly sales target</strong><span>${formatBusinessDevelopmentMoney(monthSales)} of ${formatBusinessDevelopmentMoney(businessDevelopmentSalesTargetUsdt)}</span></div>
+                        <div class="bd-sales-goal-track" role="progressbar" aria-label="Monthly attributed sales target" aria-valuemin="0" aria-valuemax="${businessDevelopmentSalesTargetUsdt}" aria-valuenow="${Math.min(monthSales, businessDevelopmentSalesTargetUsdt)}"><span style="width:${progress}%"></span></div>
+                        <small>${Math.round(progress)}% of target · all recorded referral sales attributed to your influencer portfolio</small>`;
+                } else {
+                    goal.innerHTML = '<p class="support-note">No monthly sales target has been set by an administrator yet. Sales totals continue to track.</p>';
+                }
             }
             const query = document.getElementById('bd-creator-search')?.value.trim().toLowerCase() || '';
             const stage = document.getElementById('bd-stage-filter')?.value || '';
@@ -9025,11 +9128,35 @@ let connectedWallet = null;
                 copyInviteButton.dataset.listenerAttached = 'true';
                 copyInviteButton.addEventListener('click', async () => {
                     const feedback = document.getElementById('bd-invite-feedback');
+                    const input = document.getElementById('bd-invite-link');
+                    const link = input?.value.trim();
+                    let parsedLink;
                     try {
-                        await navigator.clipboard.writeText(document.getElementById('bd-invite-link')?.value || '');
+                        parsedLink = new URL(link);
+                    } catch {
+                        parsedLink = null;
+                    }
+                    const expectedLink = parsedLink
+                        ? buildBusinessDevelopmentInviteUrl(window.location.origin, parsedLink.searchParams.get('bd'))
+                        : '';
+                    if (!link || !parsedLink || parsedLink.origin !== window.location.origin ||
+                        parsedLink.pathname !== '/app.html' || parsedLink.toString() !== expectedLink) {
+                        if (feedback) feedback.textContent = 'Your invitation link is not ready yet. Refresh the workspace and try again.';
+                        return;
+                    }
+                    try {
+                        if (navigator.clipboard?.writeText) {
+                            await navigator.clipboard.writeText(link);
+                        } else {
+                            input.focus();
+                            input.select();
+                            if (!document.execCommand('copy')) throw new Error('Clipboard access unavailable.');
+                        }
                         if (feedback) feedback.textContent = 'Invitation link copied.';
                     } catch (error) {
-                        if (feedback) feedback.textContent = 'Unable to copy the link. Select and copy it manually.';
+                        if (feedback) feedback.textContent = 'Unable to copy automatically. The link is selected so you can copy it manually.';
+                        input?.focus();
+                        input?.select();
                     }
                 });
             }
@@ -9432,6 +9559,7 @@ let connectedWallet = null;
                 const data = await readAdminApiResponse(response, '/api/admin/hedging-alerts');
                 if (!response.ok) throw new Error(data.error || 'Unable to load hedging alerts.');
                 const alerts = data.alerts || [];
+                setAdminMenuBadge('admin-menu-badge-hedging', alerts.length);
                 if (!alerts.length) {
                     container.innerHTML = '<p class="account-chart-empty">No active hedging alerts.</p>';
                     return;
@@ -9948,11 +10076,7 @@ let connectedWallet = null;
                 button.classList.toggle('active', selected);
                 button.setAttribute('aria-pressed', String(selected));
             });
-            const badge = document.getElementById('admin-support-tab-badge');
-            if (badge) {
-                badge.textContent = String(unreadCount);
-                badge.hidden = unreadCount === 0;
-            }
+            setAdminMenuBadge('admin-menu-badge-inbox', unreadCount);
 
             const tickets = adminTickets.filter(ticket => {
                 if (adminTicketFilter === 'CLOSED') return ticket.status === 'CLOSED';
@@ -10187,6 +10311,10 @@ let connectedWallet = null;
                 });
                 const data = await readAdminApiResponse(response, '/api/admin/creator-applications/list');
                 if (!response.ok) throw new Error(data.error || 'Unable to load creator applications.');
+                setAdminMenuBadge(
+                    'admin-menu-badge-applications',
+                    (data.applications || []).filter(application => application.status === 'PENDING').length
+                );
                 if (!data.applications?.length) {
                     container.innerHTML = '<p class="account-chart-empty">No creator applications have been submitted.</p>';
                     return;
@@ -10370,6 +10498,7 @@ let connectedWallet = null;
                 loadAdminBusinessDevelopmentPromoRequests(),
                 loadAdminBusinessDevelopmentConversations()
             ]);
+            renderAdminBusinessDevelopmentStaff();
             attachAdminBusinessDevelopmentHandlers();
         }
 
@@ -10382,26 +10511,45 @@ let connectedWallet = null;
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load Business Development staff.');
                 const staff = data.staff || [];
+                adminBusinessDevelopmentStaff = staff;
                 if (select) select.innerHTML = staff.length
                     ? `<option value="">Select an officer</option>${staff.map(member => `<option value="${escapeHTML(member.wallet_address)}">${escapeHTML(member.wallet_address)}</option>`).join('')}`
                     : '<option value="">No active officers</option>';
-                container.innerHTML = staff.length ? staff.map(member => {
-                    const shiftStatus = member.active_shift_status
-                        ? `${member.active_shift_status === 'ON_BREAK' ? 'On break' : 'Working'} · started ${new Date(Number(member.active_shift_started_at)).toLocaleString()}`
-                        : 'Off shift';
-                    const staffActivity = member.last_staff_activity
-                        ? `${member.last_staff_action || 'Staff action'} · ${new Date(Number(member.last_staff_activity)).toLocaleString()}`
-                        : 'No tracked shift activity';
-                    return `<article class="support-ticket-card admin-support-staff-card">
-                        <div><strong>${escapeHTML(member.role_name || 'Business Development')}</strong><p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>
-                        ${Number(member.assigned_creators) || 0} assigned creators · ${escapeHTML(shiftStatus)}<br>
-                        ${formatStaffDuration(member.active_shift_active_seconds)} active · ${formatStaffDuration(member.active_shift_inactive_seconds)} inactive · Last tracked activity: ${escapeHTML(staffActivity)}<br>
-                        Last CRM activity ${escapeHTML(member.last_activity ? new Date(member.last_activity).toLocaleString() : 'none')}</p></div>
-                    </article>`;
-                }).join('') : '<p class="account-chart-empty">No active Business Development officers.</p>';
+                renderAdminBusinessDevelopmentStaff();
             } catch (error) {
                 container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
             }
+        }
+
+        function renderAdminBusinessDevelopmentStaff() {
+            const container = document.getElementById('admin-bd-staff-list');
+            if (!container) return;
+            const staff = adminBusinessDevelopmentStaff;
+            container.innerHTML = staff.length ? staff.map(member => {
+                const shiftStatus = member.active_shift_status
+                    ? `${member.active_shift_status === 'ON_BREAK' ? 'On break' : 'Working'} · started ${new Date(Number(member.active_shift_started_at)).toLocaleString()}`
+                    : 'Off shift';
+                const staffActivity = member.last_staff_activity
+                    ? `${member.last_staff_action || 'Staff action'} · ${new Date(Number(member.last_staff_activity)).toLocaleString()}`
+                    : 'No tracked shift activity';
+                const portfolio = adminBusinessDevelopmentCreators.filter(creator =>
+                    String(creator.officer_wallet || '').toLowerCase() === String(member.wallet_address).toLowerCase()
+                );
+                const totalSales = portfolio.reduce((sum, creator) => sum + (Number(creator.all_time_sales_usdt) || 0), 0);
+                const monthlySales = portfolio.reduce((sum, creator) => sum + (Number(creator.monthly_sales_usdt) || 0), 0);
+                return `<article class="support-ticket-card admin-support-staff-card">
+                    <div><strong>${escapeHTML(member.role_name || 'Business Development')}</strong><p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>
+                    ${Number(member.assigned_creators) || 0} assigned creators · ${escapeHTML(shiftStatus)}<br>
+                    ${formatStaffDuration(member.active_shift_active_seconds)} active · ${formatStaffDuration(member.active_shift_inactive_seconds)} inactive · Last tracked activity: ${escapeHTML(staffActivity)}<br>
+                    Portfolio sales: ${formatBusinessDevelopmentMoney(totalSales)} total · ${formatBusinessDevelopmentMoney(monthlySales)} this month · target ${formatBusinessDevelopmentMoney(member.monthly_sales_target_usdt)}<br>
+                    Last CRM activity ${escapeHTML(member.last_activity ? new Date(member.last_activity).toLocaleString() : 'none')}</p></div>
+                    <form class="bd-admin-target-form" data-bd-target-form="${escapeHTML(member.wallet_address)}">
+                        <label>Monthly sales target (USDT) <input type="number" min="0" max="1000000000" step="0.01" value="${Number(member.monthly_sales_target_usdt) || 0}" required></label>
+                        <button class="btn-wallet" type="submit">Save monthly target</button>
+                        <span class="support-feedback" role="status" aria-live="polite"></span>
+                    </form>
+                </article>`;
+            }).join('') : '<p class="account-chart-empty">No active Business Development officers.</p>';
         }
 
         async function loadAdminBusinessDevelopmentCreators() {
@@ -10438,8 +10586,12 @@ let connectedWallet = null;
             const assigned = creators.filter(creator => creator.officer_wallet);
             const openTasks = assigned.reduce((sum, creator) => sum + (Number(creator.open_task_count) || 0), 0);
             const overdueTasks = assigned.reduce((sum, creator) => sum + (Number(creator.overdue_task_count) || 0), 0);
+            const totalSales = assigned.reduce((sum, creator) => sum + (Number(creator.all_time_sales_usdt) || 0), 0);
+            const monthlySales = assigned.reduce((sum, creator) => sum + (Number(creator.monthly_sales_usdt) || 0), 0);
             summary.innerHTML = `
                 <article><span>Assigned relationships</span><strong>${assigned.length}</strong></article>
+                <article><span>Attributed sales · total</span><strong>${formatBusinessDevelopmentMoney(totalSales)}</strong></article>
+                <article><span>Attributed sales · this month</span><strong>${formatBusinessDevelopmentMoney(monthlySales)}</strong></article>
                 <article><span>Open follow-ups</span><strong>${openTasks}</strong></article>
                 <article class="${overdueTasks ? 'has-alert' : ''}"><span>Overdue follow-ups</span><strong>${overdueTasks}</strong></article>
                 <article><span>Qualified pipeline</span><strong>${assigned.filter(creator => creator.crm_stage === 'QUALIFIED').length}</strong></article>`;
@@ -10475,7 +10627,7 @@ let connectedWallet = null;
                         <span class="bd-crm-stage-badge">${escapeHTML(String(creator.crm_stage || 'NEW').replaceAll('_', ' '))}</span>
                     </div>
                     <p class="bd-admin-crm-contact"><strong>${escapeHTML(creator.company_name || 'Company not set')}</strong>${creator.contact_name ? ` · ${escapeHTML(creator.contact_name)}` : ''}${creator.contact_email ? ` · ${escapeHTML(creator.contact_email)}` : ''}${creator.contact_phone ? ` · ${escapeHTML(creator.contact_phone)}` : ''}</p>
-                    <div class="bd-admin-crm-card-footer"><span>Employee: ${escapeHTML(creator.officer_username || creator.officer_wallet || 'Unassigned')}</span><span>${open} open follow-up${open === 1 ? '' : 's'}${overdue ? ` · ${overdue} overdue` : ''}</span><span>Next: ${escapeHTML(creator.next_follow_up_title || 'None')}${creator.next_follow_up ? ` · ${escapeHTML(creator.next_follow_up)}` : ''}</span></div>
+                    <div class="bd-admin-crm-card-footer"><span>Employee: ${escapeHTML(creator.officer_username || creator.officer_wallet || 'Unassigned')}</span><span>Sales: ${formatBusinessDevelopmentMoney(creator.all_time_sales_usdt)} total · ${formatBusinessDevelopmentMoney(creator.monthly_sales_usdt)} this month</span><span>${open} open follow-up${open === 1 ? '' : 's'}${overdue ? ` · ${overdue} overdue` : ''}</span><span>Next: ${escapeHTML(creator.next_follow_up_title || 'None')}${creator.next_follow_up ? ` · ${escapeHTML(creator.next_follow_up)}` : ''}</span></div>
                 </article>`;
             }).join('') : '<p class="account-chart-empty">No CRM relationships match these filters.</p>';
         }
@@ -10578,6 +10730,10 @@ let connectedWallet = null;
                 const response = await walletFetch('/api/admin/business-development/promo-requests');
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load promo requests.');
+                setAdminMenuBadge(
+                    'admin-menu-badge-promo-requests',
+                    (data.requests || []).filter(request => request.status === 'PENDING').length
+                );
                 container.innerHTML = data.requests?.length ? data.requests.map(request => {
                     let codes = [];
                     try { codes = JSON.parse(request.issued_codes_json || '[]'); } catch (error) { console.error(error); }
@@ -10634,6 +10790,35 @@ let connectedWallet = null;
         }
 
         function attachAdminBusinessDevelopmentHandlers() {
+            const staffContainer = document.getElementById('admin-bd-staff-list');
+            if (staffContainer && staffContainer.dataset.targetListenerAttached !== 'true') {
+                staffContainer.dataset.targetListenerAttached = 'true';
+                staffContainer.addEventListener('submit', async event => {
+                    const form = event.target.closest('[data-bd-target-form]');
+                    if (!form) return;
+                    event.preventDefault();
+                    const button = form.querySelector('button[type="submit"]');
+                    const feedback = form.querySelector('[role="status"]');
+                    const input = form.querySelector('input[type="number"]');
+                    if (button) button.disabled = true;
+                    if (feedback) feedback.textContent = 'Saving monthly target…';
+                    try {
+                        const result = await sendAdminBusinessDevelopmentAction(
+                            '/api/admin/business-development/sales-target',
+                            {
+                                officer_wallet: form.dataset.bdTargetForm,
+                                target_usdt: Number(input?.value)
+                            }
+                        );
+                        if (feedback) feedback.textContent = `Target saved for ${result.month}.`;
+                        await loadAdminBusinessDevelopmentStaff();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    } finally {
+                        if (button) button.disabled = false;
+                    }
+                });
+            }
             const staffIpSecurityForm = document.getElementById('admin-staff-ip-security-form');
             const staffIpSecurityInput = document.getElementById('admin-staff-ip-security-enabled');
             const staffIpSecurityFeedback = document.getElementById('admin-staff-ip-security-feedback');

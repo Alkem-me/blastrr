@@ -34,4 +34,18 @@ function normalizeCrmTask(input) {
   return { title, description, due_date: dueDate };
 }
 
-module.exports = { CRM_STAGES, normalizeCrmRecord, normalizeCrmTask };
+function buildBusinessDevelopmentInviteUrl(origin, inviteCode) {
+  if (typeof inviteCode !== 'string' || !/^BD-[A-F0-9]{16}$/.test(inviteCode)) return null;
+  let url;
+  try {
+    url = new URL('/app.html', origin);
+  } catch {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  url.searchParams.set('bd', inviteCode);
+  url.searchParams.set('onboarding', 'creator');
+  return url.toString();
+}
+
+module.exports = { CRM_STAGES, normalizeCrmRecord, normalizeCrmTask, buildBusinessDevelopmentInviteUrl };
