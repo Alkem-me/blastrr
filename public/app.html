@@ -1294,12 +1294,22 @@
                 <div><span class="battlepass-eyebrow">BUSINESS DEVELOPMENT WORKSPACE</span><h1>Creator relationships</h1></div>
                 <p class="support-note">Your assigned creator portfolio, confirmed referral sales, private notes, and creator conversations.</p>
             </div>
+            <div id="bd-crm-summary" class="bd-crm-summary" aria-live="polite"></div>
             <div class="bd-workspace-grid">
                 <div class="card bd-presence-card">
-                    <div class="card-title">Work status</div>
-                    <p id="bd-office-status" class="support-note">Loading work status…</p>
+                    <div class="card-title">Shift &amp; availability</div>
+                    <div class="bd-staff-shift-panel">
+                        <div><span class="battlepass-eyebrow">EMPLOYEE SHIFT</span><p id="bd-staff-shift-status" class="support-note">Loading shift status…</p></div>
+                        <div class="bd-staff-shift-actions">
+                            <button id="bd-staff-shift-start" class="btn-wallet" type="button">Review agreement &amp; start shift</button>
+                            <button id="bd-staff-shift-presence" class="btn-sell" type="button" hidden>Mark as on break</button>
+                            <button id="bd-staff-shift-end" class="btn-sell" type="button" hidden>End shift</button>
+                            <button id="bd-open-shift-calendar" class="btn-wallet" type="button">My work calendar</button>
+                        </div>
+                        <p class="support-note">Start and end your tracked employee shift here. Ending a shift finalizes activity and may ask you to explain any completed hour below target.</p>
+                    </div>
+                    <p id="bd-office-status" class="support-note">Loading office hours…</p>
                     <div class="bd-presence-actions">
-                        <button id="bd-break-toggle" class="btn-wallet" type="button">Start break</button>
                         <form id="bd-office-hours-form" class="bd-office-hours-form">
                             <label>Start <input id="bd-office-start" type="time" value="09:00" required></label>
                             <label>End <input id="bd-office-end" type="time" value="17:00" required></label>
@@ -1322,8 +1332,22 @@
             </div>
             <div class="bd-workspace-grid bd-portfolio-grid">
                 <div class="card">
-                    <div class="card-title">Assigned creators</div>
+                    <div class="card-title">Lead & account pipeline</div>
                     <p class="support-note">Referral percentages are read-only here. Only admins can change commission rates.</p>
+                    <div class="bd-crm-toolbar">
+                        <div class="bd-crm-segments" role="group" aria-label="Portfolio view">
+                            <button type="button" class="btn-wallet" data-bd-segment="leads" aria-pressed="true">Leads</button>
+                            <button type="button" class="btn-wallet" data-bd-segment="accounts" aria-pressed="false">Accounts</button>
+                            <button type="button" class="btn-wallet" data-bd-segment="all" aria-pressed="false">All</button>
+                        </div>
+                        <input id="bd-creator-search" type="search" placeholder="Search name, wallet, company, or contact" aria-label="Search leads and accounts">
+                        <select id="bd-stage-filter" aria-label="Filter by lead stage">
+                            <option value="">All stages</option>
+                            <option value="NEW">New</option><option value="CONTACTED">Contacted</option>
+                            <option value="QUALIFIED">Qualified</option><option value="ACTIVE">Active</option>
+                            <option value="ON_HOLD">On hold</option><option value="CLOSED">Closed</option>
+                        </select>
+                    </div>
                     <div id="bd-creators-list" class="support-card-list"><p class="account-chart-empty">Loading assigned creators…</p></div>
                 </div>
                 <div id="bd-creator-detail" class="card bd-creator-detail">
@@ -1543,6 +1567,22 @@
                 </div>
             </div>
             <div id="admin-creators-panel" class="admin-section-panel" role="tabpanel" hidden>
+                <div class="card">
+                    <div class="bd-admin-crm-heading"><div class="card-title">Business Development CRM overview</div><div><button class="btn-wallet" type="button" onclick="loadAdminBusinessDevelopment()">Refresh overview</button> <button class="btn-wallet" type="button" onclick="switchView('staffActivityView')">Detailed staff activity</button></div></div>
+                    <p class="support-note">Monitor employee portfolios, pipeline stages, contact records, and overdue follow-ups. Admin visibility is read-only here; assignment and employee CRM edits stay in their respective controls.</p>
+                    <div id="admin-bd-crm-summary" class="bd-admin-crm-summary" aria-live="polite"></div>
+                    <div class="bd-admin-crm-filters">
+                        <input id="admin-bd-crm-search" type="search" placeholder="Search creator, company, employee, or contact" aria-label="Search Business Development CRM">
+                        <select id="admin-bd-crm-stage-filter" aria-label="Filter CRM by stage">
+                            <option value="">All stages</option>
+                            <option value="NEW">New</option><option value="CONTACTED">Contacted</option>
+                            <option value="QUALIFIED">Qualified</option><option value="ACTIVE">Active</option>
+                            <option value="ON_HOLD">On hold</option><option value="CLOSED">Closed</option>
+                        </select>
+                        <select id="admin-bd-crm-officer-filter" aria-label="Filter CRM by employee"><option value="">All employees</option></select>
+                    </div>
+                    <div id="admin-bd-crm-pipeline" class="support-card-list"><p class="account-chart-empty">Loading CRM overview…</p></div>
+                </div>
                 <div class="card">
                     <div class="card-title">Business Development staff and creator assignments</div>
                     <p class="support-note">Assign Business Development or a custom role with the Business Development workspace using Staff roles in Operations. Assign each creator to one officer; only that officer and admins can see their internal notes and conversation.</p>

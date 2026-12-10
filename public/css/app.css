@@ -695,9 +695,40 @@
         .support-card-list { display: grid; gap: 14px; margin-top: 18px; }
         .bd-workspace-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 18px; }
         .bd-presence-actions { display: grid; gap: 14px; }
+        .bd-staff-shift-panel { display: grid; gap: 12px; margin: 12px 0 16px; padding: 14px; border: 1px solid rgba(97, 218, 154, .26); border-radius: 12px; background: linear-gradient(135deg, rgba(16, 29, 26, .72), rgba(8, 12, 16, .78)); }
+        .bd-staff-shift-panel p { margin: 6px 0 0; }
+        .bd-staff-shift-actions { display: flex; flex-wrap: wrap; gap: 8px; }
         .bd-office-hours-form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; gap: 10px; }
         .bd-office-hours-form label { display: grid; gap: 5px; color: #a5b0c0; font-size: 12px; }
         .bd-office-hours-form input { min-width: 0; min-height: 40px; padding: 8px; border: 1px solid var(--surface-border); border-radius: 8px; background: rgba(8, 13, 21, 0.8); color: var(--text-primary); font: inherit; }
+        .bd-crm-toolbar { display: grid; grid-template-columns: 1fr; gap: 9px; margin-top: 14px; }
+        .bd-crm-toolbar input, .bd-crm-toolbar select, .bd-crm-form input, .bd-crm-form select, .bd-task-form input { min-width: 0; min-height: 40px; padding: 9px 10px; border: 1px solid var(--surface-border); border-radius: 8px; background: rgba(8, 13, 21, 0.8); color: var(--text-primary); font: inherit; }
+        .bd-crm-segments { display: flex; flex-wrap: wrap; gap: 7px; }
+        .bd-crm-segments button { padding: 8px 12px; }
+        .bd-crm-segments button[aria-pressed="true"] { border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+        .bd-crm-form, .bd-crm-tasks { display: grid; gap: 12px; margin: 18px 0; padding: 14px; border: 1px solid var(--surface-border); border-radius: 12px; background: rgba(8, 13, 21, 0.42); }
+        .bd-crm-form h3, .bd-crm-tasks h3 { margin: 0; }
+        .bd-crm-form label, .bd-task-form label { display: grid; gap: 6px; color: #a5b0c0; font-size: 12px; }
+        .bd-crm-contact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .bd-task-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; }
+        .bd-task-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--surface-border); border-radius: 10px; background: rgba(8, 13, 21, 0.62); }
+        .bd-task-card p { margin: 6px 0 0; }
+        .bd-task-card.is-complete { opacity: 0.68; }
+        .bd-admin-crm-summary, .bd-crm-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+        .bd-admin-crm-summary article, .bd-crm-summary article { padding: 14px; border: 1px solid var(--surface-border); border-radius: 12px; background: rgba(8, 13, 21, 0.62); }
+        .bd-admin-crm-summary span, .bd-crm-summary span { display: block; color: #94a3b8; font-size: 11px; }
+        .bd-admin-crm-summary strong, .bd-crm-summary strong { display: block; margin-top: 6px; color: #6ee7b7; font-size: 22px; }
+        .bd-admin-crm-summary .has-alert strong, .bd-crm-summary .has-alert strong { color: #fbbf24; }
+        .bd-admin-crm-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .bd-admin-crm-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 9px; }
+        .bd-admin-crm-filters input, .bd-admin-crm-filters select { min-width: 0; min-height: 40px; padding: 9px 10px; border: 1px solid var(--surface-border); border-radius: 8px; background: rgba(8, 13, 21, 0.8); color: var(--text-primary); font: inherit; }
+        .bd-admin-crm-card { padding: 15px; border: 1px solid var(--surface-border); border-radius: 12px; background: rgba(8, 13, 21, 0.62); }
+        .bd-admin-crm-card.has-overdue { border-color: rgba(251, 191, 36, 0.5); }
+        .bd-admin-crm-card-heading, .bd-admin-crm-card-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .bd-admin-crm-card-heading .support-ticket-meta { margin-bottom: 0; }
+        .bd-crm-stage-badge { padding: 5px 9px; border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 999px; color: #6ee7b7; font-size: 11px; font-weight: 700; }
+        .bd-admin-crm-contact { color: #cbd5e1; overflow-wrap: anywhere; }
+        .bd-admin-crm-card-footer { padding-top: 9px; border-top: 1px solid var(--surface-border); color: #94a3b8; font-size: 12px; }
         .bd-creator-card, .bd-network-node { padding: 13px; border: 1px solid var(--surface-border); border-radius: 10px; background: rgba(8, 13, 21, 0.62); }
         .bd-creator-card { display: flex; justify-content: space-between; align-items: center; gap: 12px; cursor: pointer; }
         .bd-creator-card:hover, .bd-creator-card[aria-pressed="true"] { border-color: rgba(52, 211, 153, 0.55); }
@@ -2277,9 +2308,14 @@
         }
         @media (max-width: 700px) {
             .bd-workspace-grid, .bd-admin-messages-grid { grid-template-columns: minmax(0, 1fr); }
+            .bd-staff-shift-actions > button { flex: 1 1 auto; }
             .bd-office-hours-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
             .bd-metric-strip { grid-template-columns: 1fr; }
+            .bd-admin-crm-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .bd-admin-crm-filters { grid-template-columns: minmax(0, 1fr); }
+            .bd-crm-contact-grid, .bd-task-form { grid-template-columns: minmax(0, 1fr); }
             .bd-creator-card { align-items: flex-start; flex-direction: column; }
+            .bd-task-card { align-items: flex-start; flex-direction: column; }
             .app-page-heading { margin-bottom: 16px; }
             .app-page-heading h1 { font-size: clamp(25px, 8vw, 32px); }
             .app-page-heading .support-note { font-size: 12px; }

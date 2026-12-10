@@ -40,6 +40,7 @@ const {
 } = require('./tradeRules');
 const { isLimitOrderTriggered } = require('./limitOrderRules');
 const { calculateTradePerformance } = require('./performanceRules');
+const { normalizeCrmRecord, normalizeCrmTask } = require('./businessDevelopmentCrm');
 const { MarketDataService } = require('./marketDataService');
 const { createMarketDataProviders } = require('./marketDataProviders');
 const { selectWeightedReward, validatePackRewardPool } = require('./battlePassRewards');
@@ -873,6 +874,9 @@ const BUSINESS_DEVELOPMENT_ALLOWED_ROUTES = new Set([
   'GET /api/bd/workspace',
   'GET /api/bd/creators',
   'GET /api/bd/creator',
+  'POST /api/bd/crm',
+  'POST /api/bd/tasks',
+  'POST /api/bd/tasks/action',
   'POST /api/bd/presence',
   'POST /api/bd/activity',
   'POST /api/bd/notes',
@@ -5230,10 +5234,15 @@ app.get('/api/bd/workspace', requireWalletSession, requireBusinessDevelopmentSta
             (presenceErr, presence) => {
               if (presenceErr) return res.status(500).json({ error: 'Unable to load your work status.' });
               db.all(
-                `SELECT event_type, created_at FROM business_development_activity
-                 WHERE ${getWalletAddressPredicate('wallet_address', req.walletAddress)}
+                `SELECT event_type, created_at FROM (
+                   SELECT event_type, created_at FROM business_development_activity
+                   WHERE ${getWalletAddressPredicate('wallet_address', req.walletAddress)}
+                   UNION ALL
+                   SELECT action AS event_type, datetime(created_at / 1000, 'unixepoch') AS created_at
+                   FROM staff_activity_events WHERE ${getWalletAddressPredicate('wallet_address', req.walletAddress)}
+                 )
                  ORDER BY created_at DESC LIMIT 30`,
-                [req.walletAddress],
+                [req.walletAddress, req.walletAddress],
                 (activityErr, activity) => {
                   if (activityErr) return res.status(500).json({ error: 'Unable to load your activity history.' });
                   const inviteCode = `BD-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
@@ -5294,12 +5303,35 @@ app.get('/api/bd/creators', requireWalletSession, requireBusinessDevelopmentStaf
             ca.status AS creator_status, ca.community_size, ca.community_description,
             ca.x_url, ca.youtube_url, ca.tiktok_url, ca.instagram_url, ca.twitch_url,
             ca.discord_url, ca.website_url,
+            COALESCE(crm.stage, CASE WHEN ca.status = 'APPROVED' THEN 'ACTIVE' ELSE 'NEW' END) AS crm_stage,
+            COALESCE(crm.company_name, '') AS company_name,
+            COALESCE(crm.contact_name, '') AS contact_name,
+            COALESCE(crm.contact_email, '') AS contact_email,
+            COALESCE(crm.contact_phone, '') AS contact_phone,
+            COALESCE(tasks.open_task_count, 0) AS open_task_count,
+            COALESCE(tasks.overdue_task_count, 0) AS overdue_task_count,
+            tasks.next_follow_up,
+            (SELECT task.title FROM business_development_tasks task
+             WHERE LOWER(task.creator_wallet) = LOWER(a.creator_wallet)
+               AND LOWER(task.officer_wallet) = LOWER(a.officer_wallet)
+               AND task.completed_at IS NULL
+             ORDER BY task.due_date, task.id LIMIT 1) AS next_follow_up_title,
             COUNT(DISTINCT CASE WHEN network.depth > 0 THEN LOWER(network.wallet_address) END) AS network_users,
             COUNT(DISTINCT p.tx_hash) AS confirmed_sales_count,
             COALESCE(SUM(p.amount_usdt), 0) AS network_value_usdt
      FROM business_development_creator_assignments a
      LEFT JOIN users u ON LOWER(u.wallet_address) = LOWER(a.creator_wallet)
      LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(a.creator_wallet)
+     LEFT JOIN business_development_crm crm ON LOWER(crm.creator_wallet) = LOWER(a.creator_wallet)
+     LEFT JOIN (
+       SELECT creator_wallet, officer_wallet,
+              SUM(CASE WHEN completed_at IS NULL THEN 1 ELSE 0 END) AS open_task_count,
+              SUM(CASE WHEN completed_at IS NULL AND due_date < DATE('now') THEN 1 ELSE 0 END) AS overdue_task_count,
+              MIN(CASE WHEN completed_at IS NULL THEN due_date END) AS next_follow_up
+       FROM business_development_tasks
+       GROUP BY LOWER(creator_wallet), LOWER(officer_wallet)
+     ) tasks ON LOWER(tasks.creator_wallet) = LOWER(a.creator_wallet)
+       AND LOWER(tasks.officer_wallet) = LOWER(a.officer_wallet)
      LEFT JOIN referral_settings rs ON rs.id = 1
      LEFT JOIN network ON LOWER(network.root_wallet) = LOWER(a.creator_wallet)
      LEFT JOIN purchases p ON LOWER(p.wallet_address) = LOWER(network.wallet_address)
@@ -5310,7 +5342,9 @@ app.get('/api/bd/creators', requireWalletSession, requireBusinessDevelopmentStaf
      GROUP BY a.creator_wallet, u.username, u.discount_code, u.level_one_pct_override,
               u.referral_pct, rs.level_one_pct, ca.status, ca.community_size,
               ca.community_description, ca.x_url, ca.youtube_url, ca.tiktok_url,
-              ca.instagram_url, ca.twitch_url, ca.discord_url, ca.website_url
+              ca.instagram_url, ca.twitch_url, ca.discord_url, ca.website_url,
+              crm.stage, crm.company_name, crm.contact_name, crm.contact_email, crm.contact_phone,
+              tasks.open_task_count, tasks.overdue_task_count, tasks.next_follow_up
      ORDER BY ca.status = 'APPROVED' DESC, u.username COLLATE NOCASE, a.created_at DESC`,
     [req.walletAddress, req.walletAddress, req.walletAddress],
     (err, creators) => {
@@ -5386,14 +5420,30 @@ app.get('/api/bd/creator', requireWalletSession, requireBusinessDevelopmentStaff
                           COALESCE(u.level_one_pct_override, rs.level_one_pct, 2) AS referral_pct,
                           ca.status AS creator_status, ca.community_size, ca.community_description,
                           ca.x_url, ca.youtube_url, ca.tiktok_url, ca.instagram_url, ca.twitch_url,
-                          ca.discord_url, ca.website_url
+                         ca.discord_url, ca.website_url,
+                         COALESCE(crm.stage, CASE WHEN ca.status = 'APPROVED' THEN 'ACTIVE' ELSE 'NEW' END) AS crm_stage,
+                         COALESCE(crm.company_name, '') AS company_name,
+                         COALESCE(crm.contact_name, '') AS contact_name,
+                         COALESCE(crm.contact_email, '') AS contact_email,
+                         COALESCE(crm.contact_phone, '') AS contact_phone
                    FROM users u LEFT JOIN referral_settings rs ON rs.id = 1
                    LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(u.wallet_address)
+                  LEFT JOIN business_development_crm crm ON LOWER(crm.creator_wallet) = LOWER(u.wallet_address)
                    WHERE LOWER(u.wallet_address) = LOWER(?)`,
                   [creatorWallet],
                   (creatorErr, creator) => {
                     if (creatorErr) return res.status(500).json({ error: 'Unable to load creator details.' });
-                    res.json({ creator: creator || {}, network: network || [], notes: notes || [] });
+                   db.all(
+                     `SELECT id, title, description, due_date, completed_at, created_at
+                      FROM business_development_tasks
+                      WHERE LOWER(creator_wallet) = LOWER(?) AND LOWER(officer_wallet) = LOWER(?)
+                      ORDER BY completed_at IS NULL DESC, due_date ASC, id DESC LIMIT 100`,
+                     [creatorWallet, req.walletAddress],
+                     (tasksErr, tasks) => {
+                       if (tasksErr) return res.status(500).json({ error: 'Unable to load creator follow-ups.' });
+                       res.json({ creator: creator || {}, network: network || [], notes: notes || [], tasks: tasks || [] });
+                     }
+                   );
                   }
                 );
               }
@@ -5403,6 +5453,82 @@ app.get('/api/bd/creator', requireWalletSession, requireBusinessDevelopmentStaff
       }
     );
   });
+});
+
+app.post('/api/bd/crm', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const creatorWallet = typeof req.body?.creator_wallet === 'string'
+    ? normalizeWalletAddress(req.body.creator_wallet)
+    : '';
+  const crm = normalizeCrmRecord(req.body);
+  if (!creatorWallet || !crm) {
+    return res.status(400).json({ error: 'Choose a valid CRM stage and enter contact details within the allowed limits.' });
+  }
+  getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+    if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+    if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to this Business Development officer.' });
+    db.run(
+      `INSERT INTO business_development_crm
+       (creator_wallet, officer_wallet, stage, company_name, contact_name, contact_email, contact_phone, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(creator_wallet) DO UPDATE SET
+         officer_wallet = excluded.officer_wallet, stage = excluded.stage,
+         company_name = excluded.company_name, contact_name = excluded.contact_name,
+         contact_email = excluded.contact_email, contact_phone = excluded.contact_phone,
+         updated_at = CURRENT_TIMESTAMP`,
+      [creatorWallet, req.walletAddress, crm.stage, crm.company_name, crm.contact_name, crm.contact_email, crm.contact_phone],
+      err => {
+        if (err) return res.status(500).json({ error: 'Unable to save CRM details.' });
+        res.json({ success: true });
+      }
+    );
+  });
+});
+
+app.post('/api/bd/tasks', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const creatorWallet = typeof req.body?.creator_wallet === 'string'
+    ? normalizeWalletAddress(req.body.creator_wallet)
+    : '';
+  const task = normalizeCrmTask(req.body);
+  if (!creatorWallet || !task) {
+    return res.status(400).json({ error: 'Enter a follow-up title, valid due date, and description within the allowed limits.' });
+  }
+  getBusinessDevelopmentAssignment(req.walletAddress, creatorWallet, (assignmentErr, assignment) => {
+    if (assignmentErr) return res.status(500).json({ error: 'Unable to verify creator assignment.' });
+    if (!assignment) return res.status(404).json({ error: 'Creator is not assigned to this Business Development officer.' });
+    db.run(
+      `INSERT INTO business_development_tasks
+       (creator_wallet, officer_wallet, title, description, due_date) VALUES (?, ?, ?, ?, ?)`,
+      [creatorWallet, req.walletAddress, task.title, task.description, task.due_date],
+      function(taskErr) {
+        if (taskErr) return res.status(500).json({ error: 'Unable to save creator follow-up.' });
+        res.status(201).json({ success: true, id: this.lastID });
+      }
+    );
+  });
+});
+
+app.post('/api/bd/tasks/action', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
+  const taskId = Number(req.body?.task_id);
+  const action = req.body?.action;
+  if (!Number.isSafeInteger(taskId) || taskId < 1 || !['COMPLETE', 'REOPEN'].includes(action)) {
+    return res.status(400).json({ error: 'Choose a valid follow-up task action.' });
+  }
+  const completedAt = action === 'COMPLETE' ? new Date().toISOString() : null;
+  db.run(
+    `UPDATE business_development_tasks SET completed_at = ?
+     WHERE id = ? AND LOWER(officer_wallet) = LOWER(?)
+       AND EXISTS (
+         SELECT 1 FROM business_development_creator_assignments assignment
+         WHERE LOWER(assignment.creator_wallet) = LOWER(business_development_tasks.creator_wallet)
+           AND LOWER(assignment.officer_wallet) = LOWER(?)
+       )`,
+    [completedAt, taskId, req.walletAddress, req.walletAddress],
+    function(taskErr) {
+      if (taskErr) return res.status(500).json({ error: 'Unable to update creator follow-up.' });
+      if (!this.changes) return res.status(404).json({ error: 'Follow-up task was not found.' });
+      res.json({ success: true });
+    }
+  );
 });
 
 app.post('/api/bd/notes', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff, (req, res) => {
@@ -7518,13 +7644,31 @@ app.get('/api/admin/business-development/staff', requireWalletSession, requireAd
        JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
        JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
        WHERE a.active = 1
+     ),
+     active_shifts AS (
+       SELECT wallet_address, presence_status, started_at, active_seconds, inactive_seconds
+       FROM staff_shifts WHERE ended_at IS NULL
+     ),
+     staff_activity_summary AS (
+       SELECT wallet_address, MAX(created_at) AS last_staff_activity
+       FROM staff_activity_events GROUP BY LOWER(wallet_address)
      )
      SELECT s.wallet_address, s.role_name, s.created_at,
             (SELECT COUNT(*) FROM business_development_creator_assignments a
              WHERE LOWER(a.officer_wallet) = LOWER(s.wallet_address)) AS assigned_creators,
             (SELECT MAX(activity.created_at) FROM business_development_activity activity
-             WHERE LOWER(activity.wallet_address) = LOWER(s.wallet_address)) AS last_activity
+             WHERE LOWER(activity.wallet_address) = LOWER(s.wallet_address)) AS last_activity,
+            active_shift.presence_status AS active_shift_status,
+            active_shift.started_at AS active_shift_started_at,
+            active_shift.active_seconds AS active_shift_active_seconds,
+            active_shift.inactive_seconds AS active_shift_inactive_seconds,
+            staff_activity_summary.last_staff_activity,
+            (SELECT activity.action FROM staff_activity_events activity
+             WHERE LOWER(activity.wallet_address) = LOWER(s.wallet_address)
+             ORDER BY activity.created_at DESC, activity.id DESC LIMIT 1) AS last_staff_action
      FROM business_development_officers s
+     LEFT JOIN active_shifts active_shift ON LOWER(active_shift.wallet_address) = LOWER(s.wallet_address)
+     LEFT JOIN staff_activity_summary ON LOWER(staff_activity_summary.wallet_address) = LOWER(s.wallet_address)
      ORDER BY s.created_at DESC`,
     [],
     (err, staff) => {
@@ -7587,15 +7731,38 @@ app.get('/api/admin/business-development/creators', requireWalletSession, requir
     `SELECT u.wallet_address, u.username, u.discount_code,
             COALESCE(u.level_one_pct_override, rs.level_one_pct, 2) AS referral_pct,
             ca.status AS creator_status, assignment.officer_wallet,
-            officer.username AS officer_username
+            officer.username AS officer_username,
+            COALESCE(crm.stage, CASE WHEN ca.status = 'APPROVED' THEN 'ACTIVE' ELSE 'NEW' END) AS crm_stage,
+            COALESCE(crm.company_name, '') AS company_name,
+            COALESCE(crm.contact_name, '') AS contact_name,
+            COALESCE(crm.contact_email, '') AS contact_email,
+            COALESCE(crm.contact_phone, '') AS contact_phone,
+            COALESCE(tasks.open_task_count, 0) AS open_task_count,
+            COALESCE(tasks.overdue_task_count, 0) AS overdue_task_count,
+            tasks.next_follow_up,
+            (SELECT task.title FROM business_development_tasks task
+             WHERE LOWER(task.creator_wallet) = LOWER(u.wallet_address)
+               AND LOWER(task.officer_wallet) = LOWER(assignment.officer_wallet)
+               AND task.completed_at IS NULL
+             ORDER BY task.due_date, task.id LIMIT 1) AS next_follow_up_title
      FROM users u
      LEFT JOIN referral_settings rs ON rs.id = 1
      LEFT JOIN creator_applications ca ON LOWER(ca.wallet_address) = LOWER(u.wallet_address)
      LEFT JOIN business_development_creator_assignments assignment
        ON LOWER(assignment.creator_wallet) = LOWER(u.wallet_address)
      LEFT JOIN users officer ON LOWER(officer.wallet_address) = LOWER(assignment.officer_wallet)
+     LEFT JOIN business_development_crm crm ON LOWER(crm.creator_wallet) = LOWER(u.wallet_address)
+     LEFT JOIN (
+       SELECT creator_wallet, officer_wallet,
+              SUM(CASE WHEN completed_at IS NULL THEN 1 ELSE 0 END) AS open_task_count,
+              SUM(CASE WHEN completed_at IS NULL AND due_date < DATE('now') THEN 1 ELSE 0 END) AS overdue_task_count,
+              MIN(CASE WHEN completed_at IS NULL THEN due_date END) AS next_follow_up
+       FROM business_development_tasks
+       GROUP BY LOWER(creator_wallet), LOWER(officer_wallet)
+     ) tasks ON LOWER(tasks.creator_wallet) = LOWER(u.wallet_address)
+       AND LOWER(tasks.officer_wallet) = LOWER(assignment.officer_wallet)
      WHERE u.username IS NOT NULL
-     ORDER BY u.username COLLATE NOCASE LIMIT 500`,
+     ORDER BY overdue_task_count DESC, next_follow_up IS NULL, next_follow_up, u.username COLLATE NOCASE LIMIT 500`,
     [],
     (err, creators) => {
       if (err) return res.status(500).json({ error: 'Unable to load creators and their assignments.' });
