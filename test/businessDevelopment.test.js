@@ -25,6 +25,22 @@ test('Business Development keeps assigned-creator data scoped while retaining no
   assert.doesNotMatch(appJs, /currentWalletIsBusinessDevelopment && !currentWalletIsAdmin\) viewId = 'businessDevelopmentView'/);
 });
 
+test('Business Development Intern has the full CRM without scheduled shifts or hour targets', () => {
+  assert.match(databaseJs, /is_intern INTEGER NOT NULL DEFAULT 0 CHECK\(is_intern IN \(0, 1\)\)/);
+  assert.match(serverJs, /BUSINESS_DEVELOPMENT_INTERN/);
+  assert.match(serverJs, /isBusinessDevelopmentIntern: !isAdmin && Number\(businessDevelopment\?\.is_intern\) === 1/);
+  assert.match(serverJs, /if \(Number\(staff\.requires_shift\) === 0\) return next\(\)/);
+  assert.match(serverJs, /req\.staffRoleLabel = roles\.is_support[\s\S]*?roles\.is_bd_intern \? 'BUSINESS_DEVELOPMENT_INTERN'/);
+  assert.match(serverJs, /function requireShiftEligibleStaff\(req, res, next\)/);
+  assert.match(serverJs, /app\.post\('\/api\/staff\/shift\/start', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff/);
+  assert.match(serverJs, /app\.post\('\/api\/admin\/staff-roles\/action'/);
+  assert.match(appHtml, /Business Development Intern/);
+  assert.match(appHtml, /id="bd-intern-activity-note"/);
+  assert.match(appJs, /currentWalletIsBusinessDevelopmentIntern = Boolean\(data\.isBusinessDevelopmentIntern\)/);
+  assert.match(appJs, /shiftAvailability\.hidden = currentWalletIsBusinessDevelopmentIntern/);
+  assert.match(serverJs, /recordStaffActivityRequest\(req, res, next\)/);
+});
+
 test('direct staff accounts continue normal profile onboarding and dashboard initialization', () => {
   const continuation = appJs.slice(
     appJs.indexOf('async function continueAfterDisclaimer()'),

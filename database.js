@@ -363,11 +363,22 @@ function initTables() {
     db.run(`CREATE TABLE IF NOT EXISTS business_development_staff (
       wallet_address TEXT PRIMARY KEY,
       active INTEGER NOT NULL DEFAULT 1,
+      is_intern INTEGER NOT NULL DEFAULT 0 CHECK(is_intern IN (0, 1)),
       created_by TEXT NOT NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_by TEXT,
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`);
+    db.all('PRAGMA table_info(business_development_staff)', (schemaErr, columns) => {
+      if (schemaErr) return console.error('Unable to inspect Business Development staff schema', schemaErr.message);
+      if ((columns || []).some(column => column.name === 'is_intern')) return;
+      db.run(
+        'ALTER TABLE business_development_staff ADD COLUMN is_intern INTEGER NOT NULL DEFAULT 0 CHECK(is_intern IN (0, 1))',
+        alterErr => {
+          if (alterErr) console.error('Unable to add business_development_staff.is_intern', alterErr.message);
+        }
+      );
+    });
     db.run(`CREATE TABLE IF NOT EXISTS business_development_staff_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       wallet_address TEXT NOT NULL,

@@ -910,10 +910,12 @@ function guardSupportStaffAccess(wallet, req, res, next) {
            WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1)) AS is_bd,
        EXISTS (SELECT 1 FROM business_development_staff
          WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1) AS is_direct_bd,
+       EXISTS (SELECT 1 FROM business_development_staff
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1 AND is_intern = 1) AS is_bd_intern,
        EXISTS (SELECT 1 FROM custom_staff_assignments a
          JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
          WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_custom`,
-    [wallet, wallet, wallet, wallet, wallet, wallet],
+    [wallet, wallet, wallet, wallet, wallet, wallet, wallet],
     (err, roles) => {
       if (err) return res.status(500).json({ error: 'Unable to verify staff access.' });
       if (roles?.is_admin) return next();
@@ -923,7 +925,7 @@ function guardSupportStaffAccess(wallet, req, res, next) {
           req.staffRoleLabel = roles.is_support
             ? 'SUPPORT'
             : roles.is_bd
-              ? 'BUSINESS_DEVELOPMENT'
+              ? roles.is_bd_intern ? 'BUSINESS_DEVELOPMENT_INTERN' : 'BUSINESS_DEVELOPMENT'
               : 'CUSTOM_STAFF';
           return recordStaffActivityRequest(req, res, next);
         }
@@ -1011,10 +1013,11 @@ function requireBusinessDevelopmentStaff(req, res, next) {
     ? 'wallet_address = ?'
     : 'LOWER(wallet_address) = LOWER(?)';
   db.get(
-    `SELECT 1 FROM business_development_staff
+    `SELECT CASE WHEN is_intern = 1 THEN 0 ELSE 1 END AS requires_shift
+     FROM business_development_staff
      WHERE ${walletPredicate} AND active = 1
      UNION ALL
-     SELECT 1 FROM custom_staff_assignments a
+     SELECT 1 AS requires_shift FROM custom_staff_assignments a
      JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
      JOIN custom_staff_role_views v ON v.role_id = r.id AND v.view_key = 'business_development'
      WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1
@@ -1023,6 +1026,7 @@ function requireBusinessDevelopmentStaff(req, res, next) {
     (err, staff) => {
       if (err) return res.status(500).json({ error: 'Unable to verify Business Development role.' });
       if (!staff) return res.status(403).json({ error: 'Business Development staff access required.' });
+      if (Number(staff.requires_shift) === 0) return next();
       requireActiveStaffShift(req, res, next);
     }
   );
@@ -1056,14 +1060,24 @@ function requireAnyStaff(req, res, next) {
        OR EXISTS (SELECT 1 FROM business_development_staff WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1)
        OR EXISTS (SELECT 1 FROM custom_staff_assignments a
          JOIN custom_staff_roles r ON r.id = a.role_id AND r.active = 1
-         WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_staff`,
-    [req.walletAddress, req.walletAddress, req.walletAddress],
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'a.wallet_address')} AND a.active = 1) AS is_staff,
+       EXISTS (SELECT 1 FROM business_development_staff
+         WHERE ${walletPredicate.replaceAll('wallet_address', 'business_development_staff.wallet_address')} AND active = 1 AND is_intern = 1) AS is_bd_intern`,
+    [req.walletAddress, req.walletAddress, req.walletAddress, req.walletAddress],
     (err, row) => {
       if (err) return res.status(500).json({ error: 'Unable to verify staff access.' });
       if (!row?.is_staff) return res.status(403).json({ error: 'Staff access required.' });
+      req.isBusinessDevelopmentIntern = Boolean(row.is_bd_intern);
       next();
     }
   );
+}
+
+function requireShiftEligibleStaff(req, res, next) {
+  if (req.isBusinessDevelopmentIntern) {
+    return res.status(403).json({ error: 'Business Development Intern roles do not use scheduled shifts.' });
+  }
+  next();
 }
 
 function getStaffShiftHours(shift, now, callback) {
@@ -4534,7 +4548,7 @@ app.post('/api/battlepass/titles/claim', sensitiveLimiter, requireWalletSession,
   });
 });
 
-app.get('/api/staff/shift/current', requireWalletSession, requireAnyStaff, (req, res) => {
+app.get('/api/staff/shift/current', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   db.get('SELECT minimum_active_percent FROM staff_shift_settings WHERE id = 1', [], (settingsErr, settings) => {
     if (settingsErr) return res.status(500).json({ error: 'Unable to load staff shift settings.' });
     getStaffShiftSnapshot(req.walletAddress, (shiftErr, shift) => {
@@ -4556,7 +4570,7 @@ app.get('/api/staff/shift/current', requireWalletSession, requireAnyStaff, (req,
   });
 });
 
-app.post('/api/staff/shift/start', requireWalletSession, requireAnyStaff, (req, res) => {
+app.post('/api/staff/shift/start', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   if (req.body?.accepted !== true || req.body?.agreement_version !== STAFF_CULTURE_AGREEMENT_VERSION) {
     return res.status(400).json({ error: 'Review and accept the current staff agreement to start your shift.' });
   }
@@ -4620,7 +4634,7 @@ app.post('/api/staff/shift/start', requireWalletSession, requireAnyStaff, (req, 
   );
 });
 
-app.post('/api/staff/shift/heartbeat', requireWalletSession, requireAnyStaff, (req, res) => {
+app.post('/api/staff/shift/heartbeat', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   if (typeof req.body?.active !== 'boolean') {
     return res.status(400).json({ error: 'Provide the current in-app activity state.' });
   }
@@ -4642,7 +4656,7 @@ app.post('/api/staff/shift/heartbeat', requireWalletSession, requireAnyStaff, (r
   });
 });
 
-app.post('/api/staff/shift/presence', requireWalletSession, requireAnyStaff, (req, res) => {
+app.post('/api/staff/shift/presence', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   const presence = req.body?.presence_status;
   if (!['WORKING', 'ON_BREAK'].includes(presence)) {
     return res.status(400).json({ error: 'Choose Working or On break.' });
@@ -4679,7 +4693,7 @@ app.post('/api/staff/shift/presence', requireWalletSession, requireAnyStaff, (re
   );
 });
 
-app.post('/api/staff/shift/justify', requireWalletSession, requireAnyStaff, (req, res) => {
+app.post('/api/staff/shift/justify', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   const hourIndex = Number(req.body?.hour_index);
   const justification = typeof req.body?.justification === 'string' ? req.body.justification.trim() : '';
   if (!Number.isInteger(hourIndex) || hourIndex < 0 || justification.length < 10 || justification.length > 1000) {
@@ -4728,7 +4742,7 @@ app.post('/api/staff/shift/justify', requireWalletSession, requireAnyStaff, (req
   );
 });
 
-app.post('/api/staff/shift/end', requireWalletSession, requireAnyStaff, (req, res) => {
+app.post('/api/staff/shift/end', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   getStaffShiftSnapshot(req.walletAddress, (shiftErr, shift) => {
     if (shiftErr) return res.status(500).json({ error: 'Unable to load the active staff shift.' });
     if (!shift) return res.status(409).json({ error: 'No active staff shift.', staff_shift_required: true });
@@ -4779,7 +4793,7 @@ function validateStaffCalendarQuery(req, res) {
   return { month, startAt, endAt };
 }
 
-app.get('/api/staff/shift/calendar', requireWalletSession, requireAnyStaff, (req, res) => {
+app.get('/api/staff/shift/calendar', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   const period = validateStaffCalendarQuery(req, res);
   if (!period) return;
   getStaffCalendarData(req.walletAddress, period.month, period.startAt, period.endAt, (err, data) => {
@@ -4788,7 +4802,7 @@ app.get('/api/staff/shift/calendar', requireWalletSession, requireAnyStaff, (req
   });
 });
 
-app.post('/api/staff/shift/daily-entry', requireWalletSession, requireAnyStaff, (req, res) => {
+app.post('/api/staff/shift/daily-entry', requireWalletSession, requireAnyStaff, requireShiftEligibleStaff, (req, res) => {
   const day = typeof req.body?.day === 'string' ? req.body.day : '';
   const entryType = req.body?.entry_type;
   const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
@@ -4972,7 +4986,7 @@ app.get('/api/auth/role', requireWalletSession, (req, res) => {
           ? 'wallet_address = ?'
           : 'LOWER(wallet_address) = LOWER(?)';
         db.get(
-          `SELECT 1 FROM business_development_staff
+          `SELECT is_intern FROM business_development_staff
            WHERE ${businessDevelopmentWalletPredicate} AND active = 1`,
           [wallet],
           (businessDevelopmentErr, businessDevelopment) => {
@@ -4992,6 +5006,7 @@ app.get('/api/auth/role', requireWalletSession, (req, res) => {
                   customStaffRole?.views.includes('business_development')
                 ),
                 isDirectBusinessDevelopmentStaff: !isAdmin && !!businessDevelopment,
+                isBusinessDevelopmentIntern: !isAdmin && Number(businessDevelopment?.is_intern) === 1,
                 isCustomStaff: !isAdmin && !!customStaffRole,
                 customStaffRole: !isAdmin ? customStaffRole : null
               });
@@ -7346,7 +7361,10 @@ app.get('/api/admin/staff-roles', requireWalletSession, requireAdminSession, (re
         `SELECT wallet_address, 'SUPPORT' AS role_key, 'Support' AS role_name, created_at
          FROM support_staff WHERE active = 1
          UNION ALL
-         SELECT wallet_address, 'BUSINESS_DEVELOPMENT' AS role_key, 'Business Development' AS role_name, created_at
+         SELECT wallet_address,
+                CASE WHEN is_intern = 1 THEN 'BUSINESS_DEVELOPMENT_INTERN' ELSE 'BUSINESS_DEVELOPMENT' END AS role_key,
+                CASE WHEN is_intern = 1 THEN 'Business Development Intern' ELSE 'Business Development' END AS role_name,
+                created_at
          FROM business_development_staff WHERE active = 1
          UNION ALL
          SELECT a.wallet_address, 'CUSTOM:' || r.id AS role_key, r.name AS role_name, a.created_at
@@ -7361,6 +7379,7 @@ app.get('/api/admin/staff-roles', requireWalletSession, requireAdminSession, (re
             roles: [
               { key: 'SUPPORT', name: 'Support', built_in: true, views: ['support_tickets', 'support_reviews'] },
               { key: 'BUSINESS_DEVELOPMENT', name: 'Business Development', built_in: true, views: ['business_development'] },
+              { key: 'BUSINESS_DEVELOPMENT_INTERN', name: 'Business Development Intern', built_in: true, views: ['business_development'] },
               ...customRoles.values()
             ],
             assignments: assignments || []
@@ -7399,7 +7418,7 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
       ? [...new Set(req.body.views.filter(view => typeof view === 'string'))]
       : [];
     if (!/^[A-Za-z][A-Za-z0-9 _-]{1,39}$/.test(name) ||
-        ['support', 'business development'].includes(name.toLowerCase()) ||
+        ['support', 'business development', 'business development intern'].includes(name.toLowerCase()) ||
         views.length === 0 || views.some(view => !CUSTOM_STAFF_VIEW_KEYS.has(view))) {
       return finish(400, 'Enter a unique role name and select at least one supported workspace.');
     }
@@ -7489,7 +7508,7 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
     });
   };
   const assignRole = () => {
-    if (!wallet || !['SUPPORT', 'BUSINESS_DEVELOPMENT'].includes(roleKey) && !/^CUSTOM:[1-9]\d*$/.test(roleKey)) {
+    if (!wallet || !['SUPPORT', 'BUSINESS_DEVELOPMENT', 'BUSINESS_DEVELOPMENT_INTERN'].includes(roleKey) && !/^CUSTOM:[1-9]\d*$/.test(roleKey)) {
       return finish(400, 'Choose a valid staff wallet and role.');
     }
     const assignmentKey = roleKey;
@@ -7499,7 +7518,8 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
         `SELECT 'SUPPORT' AS role_key FROM support_staff
          WHERE LOWER(wallet_address) = LOWER(?) AND active = 1
          UNION ALL
-         SELECT 'BUSINESS_DEVELOPMENT' AS role_key FROM business_development_staff
+         SELECT CASE WHEN is_intern = 1 THEN 'BUSINESS_DEVELOPMENT_INTERN' ELSE 'BUSINESS_DEVELOPMENT' END AS role_key
+         FROM business_development_staff
          WHERE LOWER(wallet_address) = LOWER(?) AND active = 1
          UNION ALL
          SELECT 'CUSTOM:' || role_id AS role_key FROM custom_staff_assignments
@@ -7530,12 +7550,14 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
               )
           );
         }
-        if (roleKey === 'BUSINESS_DEVELOPMENT') {
+        if (roleKey === 'BUSINESS_DEVELOPMENT' || roleKey === 'BUSINESS_DEVELOPMENT_INTERN') {
+          const isIntern = roleKey === 'BUSINESS_DEVELOPMENT_INTERN' ? 1 : 0;
           return db.run(
-            `INSERT INTO business_development_staff (wallet_address, active, created_by, created_at, updated_by, updated_at)
-             VALUES (?, 1, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
-             ON CONFLICT(wallet_address) DO UPDATE SET active = 1, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
-            [wallet, req.walletAddress, req.walletAddress],
+            `INSERT INTO business_development_staff (wallet_address, active, is_intern, created_by, created_at, updated_by, updated_at)
+             VALUES (?, 1, ?, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(wallet_address) DO UPDATE SET active = 1, is_intern = excluded.is_intern,
+               updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
+            [wallet, isIntern, req.walletAddress, req.walletAddress],
             saveErr => saveErr
               ? rollback(500, 'Unable to assign Business Development access.')
               : db.run(
@@ -7583,7 +7605,7 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
     });
   };
   const removeAssignment = () => {
-    if (!wallet || !['SUPPORT', 'BUSINESS_DEVELOPMENT'].includes(roleKey) && !/^CUSTOM:[1-9]\d*$/.test(roleKey)) {
+    if (!wallet || !['SUPPORT', 'BUSINESS_DEVELOPMENT', 'BUSINESS_DEVELOPMENT_INTERN'].includes(roleKey) && !/^CUSTOM:[1-9]\d*$/.test(roleKey)) {
       return finish(400, 'Choose a valid staff wallet and role.');
     }
     const customRoleId = roleKey.startsWith('CUSTOM:') ? Number(roleKey.slice(7)) : 0;
@@ -7621,11 +7643,12 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
           }
         );
       }
-      if (roleKey === 'BUSINESS_DEVELOPMENT') {
+      if (roleKey === 'BUSINESS_DEVELOPMENT' || roleKey === 'BUSINESS_DEVELOPMENT_INTERN') {
+        const isIntern = roleKey === 'BUSINESS_DEVELOPMENT_INTERN' ? 1 : 0;
         return db.run(
           `UPDATE business_development_staff SET active = 0, updated_by = ?, updated_at = CURRENT_TIMESTAMP
-           WHERE LOWER(wallet_address) = LOWER(?) AND active = 1`,
-          [req.walletAddress, wallet],
+           WHERE LOWER(wallet_address) = LOWER(?) AND active = 1 AND is_intern = ?`,
+          [req.walletAddress, wallet, isIntern],
           function(updateErr) {
             if (updateErr) return rollback(500, 'Unable to remove Business Development access.');
             if (this.changes !== 1) return rollback(404, 'Active Business Development assignment not found.');
@@ -7667,7 +7690,9 @@ app.post('/api/admin/staff-roles/action', sensitiveLimiter, requireTradeSignatur
 app.get('/api/admin/business-development/staff', requireWalletSession, requireAdminSession, (req, res) => {
   db.all(
     `WITH business_development_roles AS (
-       SELECT wallet_address, 'Business Development' AS role_name, created_at
+       SELECT wallet_address,
+              CASE WHEN is_intern = 1 THEN 'Business Development Intern' ELSE 'Business Development' END AS role_name,
+              created_at
        FROM business_development_staff WHERE active = 1
        UNION ALL
        SELECT a.wallet_address, r.name AS role_name, a.created_at
@@ -7816,9 +7841,9 @@ app.post('/api/admin/business-development/staff/action', sensitiveLimiter, requi
       );
       if (action === 'ADD') {
         return db.run(
-          `INSERT INTO business_development_staff (wallet_address, active, created_by, created_at, updated_by, updated_at)
-           VALUES (?, 1, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
-           ON CONFLICT(wallet_address) DO UPDATE SET active = 1,
+          `INSERT INTO business_development_staff (wallet_address, active, is_intern, created_by, created_at, updated_by, updated_at)
+           VALUES (?, 1, 0, ?, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(wallet_address) DO UPDATE SET active = 1, is_intern = 0,
              updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
           [wallet, req.walletAddress, req.walletAddress],
           saveErr => {
