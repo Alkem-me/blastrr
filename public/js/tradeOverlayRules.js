@@ -25,8 +25,17 @@
             },
             focus(tradeId, target) {
                 const normalizedId = normalizeTradeId(tradeId);
-                if (!normalizedId || !['entry', 'close'].includes(target)) return;
+                if (!normalizedId || ![
+                    'entry',
+                    'close',
+                    'level-sl',
+                    'level-tp',
+                    'remove-sl',
+                    'remove-tp'
+                ].includes(target)) return;
+                if (focusedTarget?.tradeId === normalizedId && focusedTarget.target === target) return false;
                 focusedTarget = { tradeId: normalizedId, target };
+                return true;
             },
             clearFocus() {
                 focusedTarget = null;
@@ -118,8 +127,16 @@
         return { trade_id: tradeId, sl_tp_mode: 'price', [field]: value };
     }
 
+    function buildTradeLevelRemovalPayload(tradeId, field) {
+        if (typeof tradeId !== 'string' || !tradeId || !['sl', 'tp'].includes(field)) {
+            throw new Error('Trade ID or protection level is invalid.');
+        }
+        return { trade_id: tradeId, sl_tp_mode: 'price', [field]: null };
+    }
+
     return {
         buildTradeUpdatePayload,
+        buildTradeLevelRemovalPayload,
         createTradeOverlayCloseState,
         findOpenTradeForOverlay,
         formatTradeOverlayPriceLabel,
