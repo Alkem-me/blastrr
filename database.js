@@ -810,6 +810,16 @@ function initTables() {
     for (const pageId of ['home', 'trade', 'accounts', 'copytrading', 'leaderboard', 'blastrrpass', 'profile', 'plans', 'faq', 'docs']) {
       db.run('INSERT OR IGNORE INTO site_maintenance (page_id) VALUES (?)', [pageId]);
     }
+    db.run(`CREATE TABLE IF NOT EXISTS site_feature_settings (
+      feature_key TEXT PRIMARY KEY,
+      is_enabled INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(
+      `INSERT OR IGNORE INTO site_feature_settings (feature_key, is_enabled)
+       VALUES ('market_ticker', 1)`
+    );
 
     db.run(`CREATE TABLE IF NOT EXISTS battlepass_plan_rewards (
       plan_id INTEGER PRIMARY KEY,

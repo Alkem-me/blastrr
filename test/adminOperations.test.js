@@ -72,7 +72,8 @@ test('admin shortcuts cover every tool and route into the correct panel', () => 
     'admin-bd-conversation-list',
     'admin-bd-notes-list',
     'admin-creator-applications',
-    'admin-promo-code-list'
+    'admin-promo-code-list',
+    'admin-market-ticker-card'
   ].forEach(destination => assert.ok(destinations.includes(destination), `${destination} must have a shortcut`));
   destinations.filter(destination => destination !== 'staffActivityView').forEach(destination => {
     assert.match(appHtml, new RegExp(`id="${destination}"`), `${destination} must resolve to an admin panel or task`);

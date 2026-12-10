@@ -198,15 +198,26 @@ test('trading terminal displays spot stats and puts account selection first in t
 
 test('admin can toggle maintenance for each public page and set an outage message', () => {
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS site_maintenance/);
+  assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS site_feature_settings/);
+  assert.match(databaseJs, /VALUES \('market_ticker', 1\)/);
   assert.match(databaseJs, /'home', 'trade', 'accounts', 'copytrading', 'leaderboard', 'blastrrpass', 'profile', 'plans', 'faq', 'docs'/);
   assert.match(serverJs, /app\.get\('\/api\/maintenance\/status'/);
   assert.match(serverJs, /app\.post\('\/api\/admin\/maintenance\/load', sensitiveLimiter, requireTradeSignature, requireAdminWallet/);
   assert.match(serverJs, /app\.post\('\/api\/admin\/maintenance\/save', sensitiveLimiter, requireTradeSignature, requireAdminWallet/);
+  assert.match(serverJs, /market_ticker_enabled: Number\(setting\?\.is_enabled \?\? 1\) === 1/);
+  assert.match(serverJs, /INSERT INTO site_feature_settings \(feature_key, is_enabled, updated_by, updated_at\)/);
   assert.match(appHtml, /id="admin-maintenance-pages"/);
+  assert.match(appHtml, /id="admin-maintenance-market-ticker"/);
+  assert.match(appHtml, /id="admin-market-ticker-card"/);
   assert.match(appHtml, /id="admin-maintenance-message"/);
+  assert.match(appHtml, /data-admin-destination="admin-market-ticker-card"/);
   assert.match(appHtml, /id="maintenanceView"/);
   assert.match(appJs, /function loadAdminMaintenanceSettings\(\)/);
   assert.match(appJs, /function saveAdminMaintenanceSettings\(button\)/);
+  assert.match(appJs, /market_ticker_enabled: document\.getElementById\('admin-maintenance-market-ticker'\)\?\.checked !== false/);
+  assert.match(appJs, /function updateMarketPriceTickerVisibility\(\)/);
+  assert.match(appJs, /marketTickerEnabled = data\.market_ticker_enabled !== false/);
+  assert.match(appCss, /\.market-price-ticker\.is-disabled \{ display: none !important; \}/);
   assert.match(appJs, /function renderMaintenanceView\(pageId\)/);
   assert.match(appJs, /admin-maintenance-panel/);
   assert.match(fs.readFileSync('public/js/maintenance-page.js', 'utf8'), /message\.textContent = data\.outage_message/);
