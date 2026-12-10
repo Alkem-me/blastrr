@@ -77,3 +77,20 @@ test('Business Development and admin CRM views persist and expose employee-scope
   assert.match(appJs, /bdEndButton\?\.addEventListener\('click', \(\) => endButton\?\.click\(\)\)/);
   assert.match(appJs, /showStaffShiftToast\('Shift ended\. Your activity has been finalized\.'\)/);
 });
+
+test('Admin Business Development staff can expand sales KPIs, pipeline, and paged attributed transactions', () => {
+  assert.match(serverJs, /app\.get\('\/api\/admin\/business-development\/sales', requireWalletSession, requireAdminSession/);
+  assert.match(serverJs, /GROUP_CONCAT\(DISTINCT role_name\) AS role_name/);
+  assert.match(serverJs, /sales_summary\.total_sales_count/);
+  assert.match(serverJs, /sales_page\.buyer_wallet/);
+  assert.match(serverJs, /assignment\.created_at AS assigned_at/);
+  assert.match(serverJs, /r\.purchase_tx_hash = p\.tx_hash[\s\S]*?network\.root_wallet/);
+  assert.match(serverJs, /crm_pipeline_counts AS/);
+  assert.match(serverJs, /overdue_followup_count/);
+  assert.match(appJs, /data-bd-officer-performance/);
+  assert.match(appJs, /Sales management dashboard/);
+  assert.match(appJs, /function loadAdminBusinessDevelopmentSales\(officerWallet, details, append = false\)/);
+  assert.match(appJs, /data-bd-sales-more/);
+  assert.match(appJs, /Pipeline by stage/);
+  assert.match(appJs, /targetPercent\}% achieved/);
+});

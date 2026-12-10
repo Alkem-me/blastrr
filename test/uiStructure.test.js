@@ -216,8 +216,8 @@ test('admin can toggle maintenance for each public page and set an outage messag
 });
 
 test('trading terminal HTML loads its external stylesheet and application script', () => {
-  assert.match(appHtml, /href="\/css\/app\.css\?v=20261210-first-run-onboarding"/);
-  assert.match(appHtml, /src="\/js\/app\.js\?v=20261210-first-run-onboarding" defer/);
+  assert.match(appHtml, /href="\/css\/app\.css\?v=20261210-bd-sales-management"/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261210-bd-sales-management" defer/);
   assert.doesNotMatch(appHtml, /<style[\s>]/i);
   assert.doesNotMatch(appHtml, /<script>\s*[\s\S]*?\bfunction\s/m);
   assert.match(appHtml, /id="nav-menu"/);
@@ -258,9 +258,9 @@ test('trading terminal keeps market status and chart controls on one line withou
 });
 
 test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
-  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261210-first-run-onboarding"/);
+  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261210-bd-sales-management"/);
   assert.match(appHtml, /<body class="auth-locked trading-console-active">/);
-  assert.match(appHtml, /src="\/js\/app\.js\?v=20261210-first-run-onboarding"/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261210-bd-sales-management"/);
   assert.match(appHtml, /class="console-navigation"/);
   assert.match(appHtml, /switchDashboardSection\('withdrawals'\)/);
   assert.match(appHtml, /switchDashboardSection\('payments'\)/);
