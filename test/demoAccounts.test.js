@@ -12,6 +12,7 @@ const {
 const databaseJs = fs.readFileSync('database.js', 'utf8');
 const serverJs = fs.readFileSync('server.js', 'utf8');
 const appJs = fs.readFileSync('public/js/app.js', 'utf8');
+const appHtml = fs.readFileSync('public/app.html', 'utf8');
 
 test('demo account defaults and expiry boundaries are explicit', () => {
   assert.equal(DEMO_ACCOUNT_DEFAULT_BALANCE, 100000);
@@ -38,4 +39,31 @@ test('demo accounts and handles retain database uniqueness and user/admin contro
   assert.match(serverJs, /expires_at/);
   assert.match(appJs, /data-demo-reset/);
   assert.match(appJs, /x_handle/);
+});
+
+test('demo accounts are issued to all known wallets and future sign-ins without profile completion', () => {
+  const ensureStart = serverJs.indexOf('function ensureDemoAccount(');
+  const knownWalletStart = serverJs.indexOf('function issueDemoAccountsForAllKnownWallets(', ensureStart);
+  const ensureBody = serverJs.slice(ensureStart, knownWalletStart);
+
+  assert.doesNotMatch(ensureBody, /username|discount_code/);
+  assert.match(serverJs, /SELECT wallet_address FROM users WHERE wallet_address IS NOT NULL\s+UNION\s+SELECT wallet_address FROM accounts WHERE wallet_address IS NOT NULL/);
+  assert.match(serverJs, /ensureDemoAccount\(wallet, \(demoErr, demoAccountIssued\)/);
+  assert.match(serverJs, /issueDemoAccountsForAllKnownWallets\(\(issueErr, issued\)/);
+  assert.match(serverJs, /issueDemoAccountsForAllKnownWallets\(demoErr/);
+});
+
+test('new wallets are guided from terms to required profile setup before trading', () => {
+  assert.match(databaseJs, /onboarding_complete INTEGER NOT NULL DEFAULT 1/);
+  assert.match(databaseJs, /\['onboarding_complete', 'INTEGER NOT NULL DEFAULT 1'\]/);
+  assert.match(serverJs, /INSERT OR IGNORE INTO users \(wallet_address, onboarding_complete\) VALUES \(\?, 0\)/);
+  assert.match(serverJs, /onboarding_complete = 1/);
+  assert.match(serverJs, /onboardingRequired: !existingWallet \|\| Number\(existingWallet\.onboarding_complete\) === 0/);
+  assert.match(serverJs, /onboarding_required: login\.onboardingRequired/);
+  assert.match(appJs, /Number\(profileData\?\.user\?\.onboarding_complete\) === 0/);
+  assert.match(appJs, /walletOnboardingRequired = data\.onboarding_required === true/);
+  assert.match(appJs, /if \(profileOnboardingPending && viewId !== 'profileView'\)/);
+  assert.match(appJs, /if \(profileOnboardingPending &&\s+Number\(profileData\?\.user\?\.onboarding_complete\) === 1\)/);
+  assert.match(appHtml, /id="account-onboarding-notice"[^>]+hidden/);
+  assert.match(appHtml, /Set a username and unique promo code below/);
 });

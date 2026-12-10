@@ -138,6 +138,8 @@ let connectedWallet = null;
         let dashboardAuthenticated = false;
         let disclaimerGateMode = 'login';
         let pendingPurchaseDisclaimer = null;
+        let profileOnboardingPending = false;
+        let walletOnboardingRequired = false;
         let battlePassProfile = null;
         let battlePassTasks = [];
         let battlePassLevels = [];
@@ -3181,6 +3183,7 @@ let connectedWallet = null;
                 lockDashboard();
                 return;
             }
+            if (profileOnboardingPending && viewId !== 'profileView') viewId = 'profileView';
             if (!currentCustomStaffRole && currentWalletIsSupport && !currentWalletIsAdmin) viewId = 'supportStaffView';
             if (!currentCustomStaffRole && currentWalletIsBusinessDevelopment && !currentWalletIsAdmin) viewId = 'businessDevelopmentView';
             if (currentCustomStaffRole && !currentWalletIsAdmin) {
@@ -4149,6 +4152,7 @@ let connectedWallet = null;
                 ['profile-reviews-panel', 'profile-reviews-tab'],
                 ['profile-achievements-panel', 'profile-achievements-tab']
             ];
+            if (profileOnboardingPending && panelId !== 'profile-referrals-panel') return;
             if (!sections.some(([id]) => id === panelId)) return;
             sections.forEach(([id, tabId]) => {
                 const selected = id === panelId;
@@ -5694,14 +5698,25 @@ let connectedWallet = null;
             if (rememberLabel) rememberLabel.hidden = mode === 'purchase';
             const cancelButton = document.getElementById('disclaimer-cancel-purchase');
             if (cancelButton) cancelButton.hidden = mode !== 'purchase';
+            const onboarding = mode === 'login' && walletOnboardingRequired;
+            const eyebrow = document.querySelector('.disclaimer-header .wallet-login-eyebrow');
+            if (eyebrow) eyebrow.textContent = mode === 'purchase'
+                ? 'BEFORE YOU CONTINUE'
+                : onboarding ? 'ACCOUNT SETUP · STEP 1 OF 2' : 'BEFORE YOU CONTINUE';
             const title = document.getElementById('disclaimer-title');
-            if (title) title.textContent = mode === 'purchase' ? 'Review Terms Before Purchase' : 'Simulated Trading Terms & Rules';
+            if (title) title.textContent = mode === 'purchase'
+                ? 'Review Terms Before Purchase'
+                : onboarding ? 'Step 1: Simulated Trading Terms & Rules' : 'Simulated Trading Terms & Rules';
             const copy = document.querySelector('.disclaimer-header .wallet-login-copy');
             if (copy) copy.textContent = mode === 'purchase'
                 ? 'Review the terms for this purchase. You must reach the end and confirm both acknowledgements each time you buy.'
-                : 'Read to the end and confirm both acknowledgements to unlock your dashboard.';
+                : onboarding
+                    ? 'Read to the end and confirm both acknowledgements. Next, complete your profile and promo setup before continuing to trading.'
+                    : 'Read to the end and confirm both acknowledgements to unlock your dashboard.';
             const continueButton = document.getElementById('disclaimer-continue-button');
-            if (continueButton) continueButton.textContent = mode === 'purchase' ? 'Agree and continue to checkout' : 'Agree and continue';
+            if (continueButton) continueButton.textContent = mode === 'purchase'
+                ? 'Agree and continue to checkout'
+                : onboarding ? 'Agree and continue to profile setup' : 'Agree and continue';
             const hint = document.getElementById('disclaimer-scroll-hint');
             if (hint) hint.textContent = 'Scroll to the end of the terms to enable the acknowledgements.';
             const feedback = document.getElementById('disclaimer-feedback');
@@ -5769,16 +5784,22 @@ let connectedWallet = null;
 
         async function continueAfterDisclaimer() {
             disclaimerGateMode = 'login';
+            setProfileOnboardingPending(walletOnboardingRequired);
             try {
                 await refreshWalletSecurityStatus();
             } catch (error) {
                 console.warn('Unable to refresh wallet security status:', error);
             }
             unlockDashboard();
+            if (profileOnboardingPending) {
+                switchView('profileView');
+                switchProfileSection('profile-referrals-panel');
+            }
             setWalletLoginStatus('');
             const roles = await checkRole();
             adminOperationsLoaded = false;
             if (roles?.isCustomStaff && roles.customStaffRole && !roles.isAdmin) {
+                setProfileOnboardingPending(false);
                 setSupportStaffWorkspace(false);
                 setBusinessDevelopmentWorkspace(false);
                 setCustomStaffWorkspace(roles.customStaffRole);
@@ -5793,6 +5814,7 @@ let connectedWallet = null;
             }
             setCustomStaffWorkspace(null);
             if (roles?.isSupportStaff && !roles.isAdmin) {
+                setProfileOnboardingPending(false);
                 setBusinessDevelopmentWorkspace(false);
                 setSupportStaffWorkspace(true);
                 switchView('supportStaffView');
@@ -5800,6 +5822,7 @@ let connectedWallet = null;
             }
             setSupportStaffWorkspace(false);
             if (roles?.isBusinessDevelopment && !roles.isAdmin) {
+                setProfileOnboardingPending(false);
                 setBusinessDevelopmentWorkspace(true);
                 switchView('businessDevelopmentView');
                 return;
@@ -5808,15 +5831,31 @@ let connectedWallet = null;
             await initializeDashboard();
             if (roles?.isAdmin) startAdminOperationsPolling();
             const accountsLoaded = await loadUserAccounts(connectedWallet);
-            loadUserProfile(connectedWallet);
+            const profileData = await loadUserProfile(connectedWallet);
             loadUserTickets(connectedWallet);
             loadBattlePass();
+            if (Number(profileData?.user?.onboarding_complete) === 1) {
+                setProfileOnboardingPending(false);
+            } else if (Number(profileData?.user?.onboarding_complete) === 0) {
+                setProfileOnboardingPending(true);
+            }
+            if (profileOnboardingPending) {
+                switchView('profileView');
+                switchProfileSection('profile-referrals-panel');
+                return;
+            }
             if (accountsLoaded && userAccounts.length === 0) switchView('buyView');
             if (getCreatorOnboardingInviteCode()) {
                 switchView('profileView');
                 switchProfileSection('profile-creator-panel');
                 openCreatorOnboardingFromInvite();
             }
+        }
+
+        function setProfileOnboardingPending(pending) {
+            profileOnboardingPending = Boolean(pending);
+            const notice = document.getElementById('account-onboarding-notice');
+            if (notice) notice.hidden = !profileOnboardingPending;
         }
 
         function unlockDashboard() {
@@ -6092,6 +6131,8 @@ let connectedWallet = null;
             const owner = walletType === 'SOLANA' ? `solana:${walletAddress}` : walletAddress.toLowerCase();
             const changedWallet = getConnectedWalletOwnerKey() !== owner;
             if (changedWallet) {
+                setProfileOnboardingPending(false);
+                walletOnboardingRequired = false;
                 disconnectMarketDataStream();
                 resetDashboardToTradeView();
                 userAccounts = [];
@@ -6252,6 +6293,8 @@ let connectedWallet = null;
         }
 
         function disconnectWallet() {
+            setProfileOnboardingPending(false);
+            walletOnboardingRequired = false;
             resetDashboardToTradeView();
             currentWalletIsAdmin = false;
             clearAdminOperationsNotices();
@@ -10823,6 +10866,7 @@ let connectedWallet = null;
                 walletSessionToken = data.token;
                 walletSessionOwner = owner;
                 walletSessionExpiresAt = data.expires_at;
+                walletOnboardingRequired = data.onboarding_required === true;
                 setWalletSoftLockState(data.wallet_soft_locked === true);
                 return walletSessionToken;
             })();
@@ -11392,28 +11436,31 @@ let connectedWallet = null;
                         leaderboardPreference.checked = Number(data.user.leaderboard_hidden) === 1;
                         leaderboardPreference.disabled = false;
                     }
-                    if (setupBox) setupBox.style.display = 'none';
-                    if (dispBox) dispBox.style.display = 'block';
-                    if (editBtn) editBtn.style.display = 'inline-block';
+                    const hasProfile = Boolean(data.user.username && data.user.discount_code);
+                    if (setupBox) setupBox.style.display = hasProfile ? 'none' : 'block';
+                    if (dispBox) dispBox.style.display = hasProfile ? 'block' : 'none';
+                    if (editBtn) editBtn.style.display = hasProfile ? 'inline-block' : 'none';
 
-                    const dUser = document.getElementById('disp-username');
-                    const dXHandle = document.getElementById('disp-x-handle');
-                    const dCode = document.getElementById('disp-code');
-                    const dLink = document.getElementById('disp-link');
-                    const dReferralPct = document.getElementById('disp-referral-pct');
-                    if (dUser) dUser.innerText = data.user.username;
-                    if (dXHandle) dXHandle.innerText = data.user.x_handle ? `@${data.user.x_handle}` : 'Not set';
-                    if (dCode) dCode.innerText = data.user.discount_code;
-                    if (dLink) dLink.value = `https://blastrr.com/?ref=${data.user.discount_code}`;
-                    if (dReferralPct) dReferralPct.innerText = `${Number(data.user.effective_referral_pct ?? data.user.referral_pct ?? 2)}%`;
-                    const dLevelTwoPct = document.getElementById('disp-level-two-pct');
-                    if (dLevelTwoPct) dLevelTwoPct.innerText = `${Number(data.user.effective_level_two_pct ?? 2)}%`;
+                    if (hasProfile) {
+                        const dUser = document.getElementById('disp-username');
+                        const dXHandle = document.getElementById('disp-x-handle');
+                        const dCode = document.getElementById('disp-code');
+                        const dLink = document.getElementById('disp-link');
+                        const dReferralPct = document.getElementById('disp-referral-pct');
+                        if (dUser) dUser.innerText = data.user.username;
+                        if (dXHandle) dXHandle.innerText = data.user.x_handle ? `@${data.user.x_handle}` : 'Not set';
+                        if (dCode) dCode.innerText = data.user.discount_code;
+                        if (dLink) dLink.value = `https://blastrr.com/?ref=${data.user.discount_code}`;
+                        if (dReferralPct) dReferralPct.innerText = `${Number(data.user.effective_referral_pct ?? data.user.referral_pct ?? 2)}%`;
+                        const dLevelTwoPct = document.getElementById('disp-level-two-pct');
+                        if (dLevelTwoPct) dLevelTwoPct.innerText = `${Number(data.user.effective_level_two_pct ?? 2)}%`;
+                    }
 
                     const pUser = document.getElementById('prof-username');
                     const pCode = document.getElementById('prof-code');
                     const pXHandle = document.getElementById('prof-x-handle');
-                    if (pUser) pUser.value = data.user.username;
-                    if (pCode) pCode.value = data.user.discount_code;
+                    if (pUser) pUser.value = data.user.username || '';
+                    if (pCode) pCode.value = data.user.discount_code || '';
                     if (pXHandle) pXHandle.value = data.user.x_handle ? `@${data.user.x_handle}` : '';
 
                     const refCount = document.getElementById('stat-ref-count');
@@ -11440,7 +11487,11 @@ let connectedWallet = null;
                 if (reviewUsername) reviewUsername.value = currentUserProfile?.username || '';
                 await loadUserReview(wallet);
                 loadLeaderboard(currentLeaderboardMode);
-            } catch (err) { console.error(err); }
+                return data;
+            } catch (err) {
+                console.error(err);
+                return null;
+            }
         }
 
         function renderCreatorApplication(application) {
@@ -12106,7 +12157,18 @@ let connectedWallet = null;
 
             if (data.success) {
                 alert(data.message || "Profile saved successfully!");
-                loadUserProfile(connectedWallet);
+                const profileData = await loadUserProfile(connectedWallet);
+                if (profileOnboardingPending &&
+                    Number(profileData?.user?.onboarding_complete) === 1) {
+                    setProfileOnboardingPending(false);
+                    if (getCreatorOnboardingInviteCode()) {
+                        switchView('profileView');
+                        switchProfileSection('profile-creator-panel');
+                        openCreatorOnboardingFromInvite();
+                    } else {
+                        switchView('tradeView');
+                    }
+                }
             } else {
                 alert("Error: " + data.error);
             }
