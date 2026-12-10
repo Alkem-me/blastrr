@@ -78,6 +78,18 @@ test('Business Development and admin CRM views persist and expose employee-scope
   assert.match(appJs, /showStaffShiftToast\('Shift ended\. Your activity has been finalized\.'\)/);
 });
 
+test('Business Development CRM controls stay active while workspace data loads or a section request fails', () => {
+  const workspaceLoader = appJs.slice(
+    appJs.indexOf('async function loadBusinessDevelopmentWorkspace()'),
+    appJs.indexOf('function renderBusinessDevelopmentPresence(')
+  );
+  assert.ok(workspaceLoader.indexOf('attachBusinessDevelopmentFormHandlers()') < workspaceLoader.indexOf("walletFetch('/api/bd/workspace')"));
+  assert.ok(workspaceLoader.indexOf('attachBusinessDevelopmentCrmFilters()') < workspaceLoader.indexOf("walletFetch('/api/bd/workspace')"));
+  assert.match(workspaceLoader, /Promise\.allSettled\(\[/);
+  assert.match(workspaceLoader, /creatorsResult\.status === 'rejected'/);
+  assert.match(workspaceLoader, /promoRequestsResult\.status === 'rejected'/);
+});
+
 test('Admin Business Development staff can expand sales KPIs, pipeline, and paged attributed transactions', () => {
   assert.match(serverJs, /app\.get\('\/api\/admin\/business-development\/sales', requireWalletSession, requireAdminSession/);
   assert.match(serverJs, /GROUP_CONCAT\(DISTINCT role_name\) AS role_name/);

@@ -8736,6 +8736,8 @@ let connectedWallet = null;
 
         async function loadBusinessDevelopmentWorkspace() {
             if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
+            attachBusinessDevelopmentFormHandlers();
+            attachBusinessDevelopmentCrmFilters();
             try {
                 const response = await walletFetch('/api/bd/workspace');
                 const data = await response.json();
@@ -8758,32 +8760,50 @@ let connectedWallet = null;
                         ? data.activity.map(event => `<article class="support-ticket-card"><strong>${escapeHTML(String(event.event_type).replaceAll('_', ' ').toLowerCase())}</strong><p class="support-ticket-meta">${escapeHTML(new Date(event.created_at).toLocaleString())}</p></article>`).join('')
                         : '<p class="account-chart-empty">No activity recorded yet.</p>';
                 }
-                await Promise.all([
-                    loadBusinessDevelopmentPlans(),
-                    loadBusinessDevelopmentCreators(),
-                    loadBusinessDevelopmentPromoRequests()
-                ]);
-                if (!businessDevelopmentHeartbeatTimer) {
-                    businessDevelopmentHeartbeatTimer = setInterval(async () => {
-                        if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
-                        try {
-                            await walletFetch('/api/bd/activity', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ event_type: 'HEARTBEAT' })
-                            });
-                        } catch (error) {
-                            console.error('Unable to record Business Development activity:', error);
-                        }
-                    }, 120000);
-                }
-                attachBusinessDevelopmentFormHandlers();
-                if (businessDevelopmentSelectedCreator) await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
             } catch (error) {
-                console.error(error);
-                const list = document.getElementById('bd-creators-list');
-                if (list) list.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                console.error('Unable to load Business Development workspace details:', error);
+                const feedback = document.getElementById('bd-presence-feedback');
+                if (feedback) feedback.textContent = `Workspace status could not be loaded: ${error.message}`;
+                const inviteLink = document.getElementById('bd-invite-link');
+                const copyButton = document.getElementById('bd-copy-invite-link');
+                if (inviteLink) inviteLink.value = '';
+                if (copyButton) copyButton.disabled = true;
+                const inviteFeedback = document.getElementById('bd-invite-feedback');
+                if (inviteFeedback) inviteFeedback.textContent = `Invitation link unavailable: ${error.message}`;
             }
+            const [plansResult, creatorsResult, promoRequestsResult] = await Promise.allSettled([
+                loadBusinessDevelopmentPlans(),
+                loadBusinessDevelopmentCreators(),
+                loadBusinessDevelopmentPromoRequests()
+            ]);
+            if (creatorsResult.status === 'rejected') {
+                console.error('Unable to load Business Development creator portfolio:', creatorsResult.reason);
+                const list = document.getElementById('bd-creators-list');
+                if (list) list.innerHTML = `<p class="support-feedback">${escapeHTML(creatorsResult.reason?.message || 'Unable to load assigned creators.')}</p>`;
+            }
+            if (promoRequestsResult.status === 'rejected') {
+                console.error('Unable to load Business Development promo requests:', promoRequestsResult.reason);
+                const requests = document.getElementById('bd-promo-requests');
+                if (requests) requests.innerHTML = `<p class="support-feedback">${escapeHTML(promoRequestsResult.reason?.message || 'Unable to load promo requests.')}</p>`;
+            }
+            if (plansResult.status === 'rejected') {
+                console.error('Unable to load Business Development promo plans:', plansResult.reason);
+            }
+            if (!businessDevelopmentHeartbeatTimer) {
+                businessDevelopmentHeartbeatTimer = setInterval(async () => {
+                    if (!currentWalletIsBusinessDevelopment || !walletSessionToken) return;
+                    try {
+                        await walletFetch('/api/bd/activity', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ event_type: 'HEARTBEAT' })
+                        });
+                    } catch (error) {
+                        console.error('Unable to record Business Development activity:', error);
+                    }
+                }, 120000);
+            }
+            if (businessDevelopmentSelectedCreator) await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
         }
 
         function renderBusinessDevelopmentPresence(presence) {
