@@ -3301,7 +3301,7 @@ let connectedWallet = null;
                 calculateMetrics();
                 return;
             }
-            const balance = Math.max(0, Number(activeAccount.current_balance) || 0);
+            const balance = Math.floor(Math.max(0, Number(activeAccount.current_balance) || 0));
             const selectedMarket = marketsData.find(market => market.symbol === document.getElementById('order-symbol')?.value);
             let size = balance * percent / 100;
             if (selectedMarket?.asset_class === 'FOREX') {
@@ -3318,6 +3318,8 @@ let connectedWallet = null;
                     setTradeFeedback('The selected balance is below the minimum 0.01 Forex lot at the current price.');
                     return;
                 }
+            } else {
+                size = Math.floor(size);
             }
             input.value = size.toFixed(2);
             calculateMetrics();
