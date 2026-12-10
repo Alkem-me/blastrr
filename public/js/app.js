@@ -1972,7 +1972,7 @@ let connectedWallet = null;
             return null;
         }
 
-        function createTradeOverlayLine(trade, field, price, caption, color, plotWidth, plotHeight, occupiedLabels, draggable = false) {
+        function createTradeOverlayLine(trade, field, price, caption, color, plotWidth, plotHeight, occupiedLabels, draggable = false, labelYOverride = null) {
             const value = Number(price);
             if (!Number.isFinite(value) || value <= 0) return;
             let y = liveMarketCandleSeries.priceToCoordinate(value);
@@ -1990,10 +1990,14 @@ let connectedWallet = null;
             });
             if (showCloseControl) line.dataset.closeTradeHoverId = tradeId;
             liveMarketTradeSvg.append(line);
-            let labelY = Math.max(12, Math.min(plotHeight - 12, y));
-            for (let attempt = 0; attempt < 8 && occupiedLabels.some(previous => Math.abs(previous - labelY) < 21); attempt += 1) {
-                labelY = labelY > plotHeight / 2 ? labelY - 21 : labelY + 21;
-                labelY = Math.max(12, Math.min(plotHeight - 12, labelY));
+            let labelY = Number.isFinite(labelYOverride)
+                ? labelYOverride
+                : Math.max(12, Math.min(plotHeight - 12, y));
+            if (!Number.isFinite(labelYOverride)) {
+                for (let attempt = 0; attempt < 8 && occupiedLabels.some(previous => Math.abs(previous - labelY) < 21); attempt += 1) {
+                    labelY = labelY > plotHeight / 2 ? labelY - 21 : labelY + 21;
+                    labelY = Math.max(12, Math.min(plotHeight - 12, labelY));
+                }
             }
             occupiedLabels.push(labelY);
             const labelX = Math.max(6, plotWidth - 184);
@@ -2340,16 +2344,32 @@ let connectedWallet = null;
                     const entryCaption = isPending
                         ? `${overlayTrade.isDraft ? 'PREVIEW' : 'LIMIT'} ${isLong ? 'BUY' : 'SELL'}`
                         : `${isLong ? 'LONG' : 'SHORT'} ${formatTradeOverlayPnl(activePnl)}`;
+                    const entryField = isPending ? 'trigger_price' : 'entry';
+                    const tradeLevels = [
+                        { field: entryField, price: entry },
+                        { field: 'sl', price: Number(overlayTrade.sl) },
+                        { field: 'tp', price: Number(overlayTrade.tp) }
+                    ].map(level => ({
+                        field: level.field,
+                        y: liveMarketCandleSeries.priceToCoordinate(level.price)
+                    })).filter(level => Number.isFinite(level.y) && level.y >= 0 && level.y <= plotHeight);
+                    const labelPositions = TradeOverlayRules.layoutTradeOverlayLabelPositions(
+                        tradeLevels,
+                        overlayTrade.side,
+                        plotHeight,
+                        occupiedLabels
+                    );
                     createTradeOverlayLine(
                         overlayTrade,
-                        isPending ? 'trigger_price' : 'entry',
+                        entryField,
                         entry,
                         entryCaption,
                         isPending ? '#60a5fa' : (isLong ? LIVE_CHART_THEME.up : LIVE_CHART_THEME.down),
                         plotWidth,
                         plotHeight,
                         occupiedLabels,
-                        isPending
+                        isPending,
+                        labelPositions[entryField]
                     );
                     for (const [field, color, caption] of [
                         ['sl', LIVE_CHART_THEME.down, 'SL'],
@@ -2367,7 +2387,8 @@ let connectedWallet = null;
                             plotWidth,
                             plotHeight,
                             occupiedLabels,
-                            true
+                            true,
+                            labelPositions[field]
                         );
                     }
 
@@ -2401,6 +2422,20 @@ let connectedWallet = null;
                 if (draft) {
                     const draftMarketPrice = Number(marketQuotesBySymbol.get(draft.symbol)?.price ?? draft.trigger_price);
                     const entryPnl = tradeOverlayPnlAtPrice(draft, draftMarketPrice);
+                    const draftLevels = [
+                        { field: 'trigger_price', price: Number(draft.trigger_price) },
+                        { field: 'sl', price: Number(draft.sl) },
+                        { field: 'tp', price: Number(draft.tp) }
+                    ].map(level => ({
+                        field: level.field,
+                        y: liveMarketCandleSeries.priceToCoordinate(level.price)
+                    })).filter(level => Number.isFinite(level.y) && level.y >= 0 && level.y <= plotHeight);
+                    const draftLabelPositions = TradeOverlayRules.layoutTradeOverlayLabelPositions(
+                        draftLevels,
+                        draft.side,
+                        plotHeight,
+                        occupiedLabels
+                    );
                     createTradeOverlayLine(
                         draft,
                         'trigger_price',
@@ -2410,7 +2445,8 @@ let connectedWallet = null;
                         plotWidth,
                         plotHeight,
                         occupiedLabels,
-                        true
+                        true,
+                        draftLabelPositions.trigger_price
                     );
                     for (const [field, color, caption] of [
                         ['sl', LIVE_CHART_THEME.down, 'SL'],
@@ -2426,7 +2462,8 @@ let connectedWallet = null;
                             plotWidth,
                             plotHeight,
                             occupiedLabels,
-                            true
+                            true,
+                            draftLabelPositions[field]
                         );
                     }
                 }
