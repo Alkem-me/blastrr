@@ -174,6 +174,7 @@ let connectedWallet = null;
         let currentWalletIsAdmin = false;
         let currentWalletIsSupport = false;
         let currentWalletIsBusinessDevelopment = false;
+        let currentWalletIsBusinessDevelopmentIntern = false;
         let currentWalletIsDirectSupport = false;
         let currentWalletIsDirectBusinessDevelopment = false;
         let currentCustomStaffRole = null;
@@ -3430,6 +3431,8 @@ let connectedWallet = null;
             const view = document.getElementById('businessDevelopmentView');
             if (nav) nav.hidden = !enabled;
             if (view) view.hidden = !enabled;
+            const shiftAvailability = document.getElementById('bd-shift-availability-card');
+            if (shiftAvailability) shiftAvailability.hidden = currentWalletIsBusinessDevelopmentIntern;
             const adminNav = document.getElementById('admin-nav-item');
             const supportNav = document.getElementById('support-nav-item');
             if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
@@ -6399,6 +6402,7 @@ let connectedWallet = null;
             clearAdminOperationsNotices();
             currentWalletIsSupport = false;
             currentWalletIsBusinessDevelopment = false;
+            currentWalletIsBusinessDevelopmentIntern = false;
             currentWalletIsDirectSupport = false;
             currentWalletIsDirectBusinessDevelopment = false;
             currentWalletCanReviewStaffActivity = false;
@@ -6496,6 +6500,7 @@ let connectedWallet = null;
                 if (!currentWalletIsAdmin) clearAdminOperationsNotices();
                 currentWalletIsSupport = Boolean(data.isSupportStaff) && !currentWalletIsAdmin;
                 currentWalletIsBusinessDevelopment = Boolean(data.isBusinessDevelopment) && !currentWalletIsAdmin;
+                currentWalletIsBusinessDevelopmentIntern = Boolean(data.isBusinessDevelopmentIntern) && !currentWalletIsAdmin;
                 currentWalletIsDirectSupport = Boolean(data.isDirectSupportStaff) && !currentWalletIsAdmin;
                 currentWalletIsDirectBusinessDevelopment =
                     Boolean(data.isDirectBusinessDevelopmentStaff) && !currentWalletIsAdmin;
@@ -6505,13 +6510,16 @@ let connectedWallet = null;
                 currentWalletCanReviewStaffActivity = currentWalletIsAdmin ||
                     Boolean(currentCustomStaffRole?.views.includes('staff_activity'));
                 setStaffShiftWorkspace(
-                    !currentWalletIsAdmin && (currentWalletIsSupport || currentWalletIsBusinessDevelopment || Boolean(currentCustomStaffRole)),
+                    !currentWalletIsAdmin && !currentWalletIsBusinessDevelopmentIntern &&
+                        (currentWalletIsSupport || currentWalletIsBusinessDevelopment || Boolean(currentCustomStaffRole)),
                     currentWalletCanReviewStaffActivity
                 );
                 const adminNav = document.getElementById('admin-nav-item');
                 if (adminNav) adminNav.style.display = currentWalletIsAdmin ? 'inline-block' : 'none';
                 const supportNav = document.getElementById('support-nav-item');
                 if (supportNav) supportNav.hidden = !currentWalletIsSupport;
+                const internActivityNote = document.getElementById('bd-intern-activity-note');
+                if (internActivityNote) internActivityNote.hidden = !currentWalletIsBusinessDevelopmentIntern;
                 const consoleAdminNav = document.getElementById('console-admin-nav-item');
                 const consoleSupportNav = document.getElementById('console-support-nav-item');
                 if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
@@ -6528,6 +6536,7 @@ let connectedWallet = null;
                     isAdmin: currentWalletIsAdmin,
                     isSupportStaff: currentWalletIsSupport,
                     isBusinessDevelopment: currentWalletIsBusinessDevelopment,
+                    isBusinessDevelopmentIntern: currentWalletIsBusinessDevelopmentIntern,
                     isDirectSupportStaff: currentWalletIsDirectSupport,
                     isDirectBusinessDevelopmentStaff: currentWalletIsDirectBusinessDevelopment,
                     isCustomStaff: Boolean(currentCustomStaffRole),
@@ -6540,6 +6549,7 @@ let connectedWallet = null;
                 clearAdminOperationsNotices();
                 currentWalletIsSupport = false;
                 currentWalletIsBusinessDevelopment = false;
+                currentWalletIsBusinessDevelopmentIntern = false;
                 currentWalletIsDirectSupport = false;
                 currentWalletIsDirectBusinessDevelopment = false;
                 currentCustomStaffRole = null;

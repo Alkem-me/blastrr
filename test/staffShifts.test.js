@@ -18,6 +18,8 @@ test('staff shifts require a versioned agreement and retain hourly activity with
   assert.match(serverJs, /staff_shift_justification_required: true/);
   assert.match(serverJs, /An explanation is only required for a completed hour below target/);
   assert.match(serverJs, /requireActiveStaffShift\(req, res, next\)/);
+  assert.match(serverJs, /function requireShiftEligibleStaff\(req, res, next\)/);
+  assert.match(serverJs, /Business Development Intern roles do not use scheduled shifts/);
   assert.match(appHtml, /id="staff-shift-agreement-checkbox"/);
   assert.match(appHtml, /id="staff-shift-pending-notes"/);
   assert.match(appJs, /Activity rating · this shift/);
