@@ -7089,7 +7089,7 @@ let connectedWallet = null;
             const stats = [
                 {
                     label: 'Profit target',
-                    percentage: metrics.profitTargetPercent,
+                    percentage: metrics.profitProgress,
                     current: metrics.currentProfit,
                     target: metrics.profitTarget,
                     detail: `Profit ${formatPerformanceMoney(metrics.currentProfit)} of ${formatPerformanceMoney(metrics.profitTarget)} · ${Number(metrics.profitProgress || 0).toFixed(1)}% earned`,
