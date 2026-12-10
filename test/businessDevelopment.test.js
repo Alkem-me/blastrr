@@ -8,19 +8,42 @@ const appHtml = fs.readFileSync('public/app.html', 'utf8');
 const appJs = fs.readFileSync('public/js/app.js', 'utf8');
 const appCss = fs.readFileSync('public/css/app.css', 'utf8');
 
-test('Business Development is a separate, server-restricted role with assigned creator-only reads', () => {
+test('Business Development keeps assigned-creator data scoped while retaining normal user access', () => {
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS business_development_staff/);
-  assert.match(serverJs, /const BUSINESS_DEVELOPMENT_ALLOWED_ROUTES = new Set/);
+  assert.doesNotMatch(serverJs, /BUSINESS_DEVELOPMENT_ALLOWED_ROUTES/);
+  assert.match(serverJs, /roles\?\.is_custom && !roles\?\.is_support && !roles\?\.is_direct_bd/);
   assert.match(serverJs, /function requireBusinessDevelopmentStaff/);
-  assert.match(serverJs, /Business Development staff may only access their assigned creator workspace/);
   assert.match(serverJs, /app\.get\('\/api\/bd\/creators', requireWalletSession, requireBusinessDevelopmentStaff/);
   assert.match(serverJs, /getBusinessDevelopmentAssignment\(req\.walletAddress, creatorWallet/);
   assert.match(serverJs, /Creator is not assigned to this Business Development officer/);
   assert.match(serverJs, /app\.get\('\/api\/auth\/role'/);
   assert.match(serverJs, /isBusinessDevelopment: !isAdmin && \([\s\S]*customStaffRole\?\.views\.includes\('business_development'\)/);
   assert.match(appHtml, /id="businessDevelopmentView"/);
-  assert.match(appJs, /currentWalletIsBusinessDevelopment && !currentWalletIsAdmin/);
-  assert.match(appCss, /body\.business-development-mode main > \.view-panel:not\(#businessDevelopmentView\)/);
+  assert.match(appJs, /currentWalletIsBusinessDevelopment = Boolean\(data\.isBusinessDevelopment\)/);
+  assert.match(appJs, /data\.isDirectBusinessDevelopmentStaff/);
+  assert.doesNotMatch(appCss, /business-development-mode/);
+  assert.doesNotMatch(appJs, /currentWalletIsBusinessDevelopment && !currentWalletIsAdmin\) viewId = 'businessDevelopmentView'/);
+});
+
+test('direct staff accounts continue normal profile onboarding and dashboard initialization', () => {
+  const continuation = appJs.slice(
+    appJs.indexOf('async function continueAfterDisclaimer()'),
+    appJs.indexOf('function setProfileOnboardingPending(')
+  );
+  assert.match(continuation, /if \(profileOnboardingPending\) \{\s*switchView\('profileView'\)/);
+  assert.match(continuation, /await initializeDashboard\(\)/);
+  assert.match(continuation, /await loadUserProfile\(connectedWallet\)/);
+  assert.doesNotMatch(continuation, /if \(roles\?\.isSupportStaff && !roles\.isAdmin\)[\s\S]*?return;/);
+  assert.doesNotMatch(continuation, /if \(roles\?\.isBusinessDevelopment && !roles\.isAdmin\)[\s\S]*?return;/);
+});
+
+test('admin-managed monthly targets and privacy-safe staff activity are connected', () => {
+  assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS business_development_sales_targets/);
+  assert.match(serverJs, /app\.post\('\/api\/admin\/business-development\/sales-target'.*requireAdminWallet/);
+  assert.match(appJs, /\/api\/admin\/business-development\/sales-target/);
+  assert.match(appJs, /data-bd-target-form/);
+  assert.match(serverJs, /actionRoute\.startsWith\('\/api\/'\)[\s\S]*\['POST', 'PUT', 'PATCH', 'DELETE'\]/);
+  assert.doesNotMatch(serverJs, /recordStaffActivityEvent\([\s\S]{0,180}req\.body/);
 });
 
 test('BD officers see effective referral rates without commission write access', () => {

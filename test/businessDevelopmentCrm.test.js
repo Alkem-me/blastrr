@@ -1,7 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { CRM_STAGES, normalizeCrmRecord, normalizeCrmTask } = require('../businessDevelopmentCrm');
+const {
+  CRM_STAGES,
+  normalizeCrmRecord,
+  normalizeCrmTask,
+  buildBusinessDevelopmentInviteUrl
+} = require('../businessDevelopmentCrm');
 
 const databaseJs = fs.readFileSync('database.js', 'utf8');
 const serverJs = fs.readFileSync('server.js', 'utf8');
@@ -43,11 +48,18 @@ test('CRM follow-up tasks require a title, bounded description, and real calenda
   assert.equal(normalizeCrmTask({ title: 'Call', description: 'x'.repeat(1001), due_date: '2026-12-10' }), null);
 });
 
+test('Business Development invite links use the app onboarding route and reject invalid tokens or origins', () => {
+  assert.equal(
+    buildBusinessDevelopmentInviteUrl('https://blastrr.example', 'BD-0123456789ABCDEF'),
+    'https://blastrr.example/app.html?bd=BD-0123456789ABCDEF&onboarding=creator'
+  );
+  assert.equal(buildBusinessDevelopmentInviteUrl('https://blastrr.example', 'invalid'), null);
+  assert.equal(buildBusinessDevelopmentInviteUrl('javascript:alert(1)', 'BD-0123456789ABCDEF'), null);
+});
+
 test('Business Development and admin CRM views persist and expose employee-scoped pipeline workflows', () => {
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS business_development_crm/);
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS business_development_tasks/);
-  assert.match(serverJs, /'POST \/api\/bd\/crm'/);
-  assert.match(serverJs, /'POST \/api\/bd\/tasks\/action'/);
   assert.match(serverJs, /app\.post\('\/api\/bd\/crm', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff/);
   assert.match(serverJs, /app\.post\('\/api\/bd\/tasks', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff/);
   assert.match(serverJs, /app\.post\('\/api\/bd\/tasks\/action', sensitiveLimiter, requireWalletSession, requireBusinessDevelopmentStaff/);

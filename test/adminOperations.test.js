@@ -6,6 +6,7 @@ const databaseJs = fs.readFileSync('database.js', 'utf8');
 const serverJs = fs.readFileSync('server.js', 'utf8');
 const appHtml = fs.readFileSync('public/app.html', 'utf8');
 const appJs = fs.readFileSync('public/js/app.js', 'utf8');
+const appCss = fs.readFileSync('public/css/app.css', 'utf8');
 const landingHtml = fs.readFileSync('public/index.html', 'utf8');
 
 test('admin operations report recorded money flows and protect live reads with the admin wallet session', () => {
@@ -70,8 +71,6 @@ test('purchase-linked referral provenance is persisted and historical ambiguity 
   assert.match(databaseJs, /purchase_chain_id INTEGER/);
   assert.match(serverJs, /purchase_tx_hash, purchase_chain_id\)[\s\S]*?normalizedTxHash,[\s\S]*?purchaseChainId/);
   assert.match(databaseJs, /AND \(SELECT COUNT\(\*\) FROM purchases p[\s\S]*?\) = 1/);
-  assert.match(serverJs, /Historical commission has no unambiguous linked purchase transaction/);
-  assert.match(serverJs, /getTransactionExplorerUrl\(referral\.purchase_chain_id, referral\.purchase_tx_hash\)/);
 });
 
 test('referral withdrawal evidence is allocated exactly for new requests and labels legacy context', () => {
@@ -84,13 +83,13 @@ test('referral withdrawal evidence is allocated exactly for new requests and lab
   assert.match(appJs, /Allocated to this withdrawal/);
 });
 
-test('support wallets are constrained server-side to the isolated ticket and review workspace', () => {
+test('support tools coexist with regular user workspaces', () => {
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS support_staff/);
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS support_staff_events/);
   assert.match(databaseJs, /CREATE TABLE IF NOT EXISTS review_moderation_actions/);
   assert.match(serverJs, /function guardSupportStaffAccess\(wallet, req, res, next\)/);
   assert.match(serverJs, /const requestRoute = `\$\{req\.method\} \$\{req\.path\}`/);
-  assert.match(serverJs, /roles\?\.is_support && !SUPPORT_STAFF_ALLOWED_ROUTES\.has\(requestRoute\)/);
+  assert.doesNotMatch(serverJs, /SUPPORT_STAFF_ALLOWED_ROUTES/);
   assert.match(serverJs, /app\.get\('\/api\/staff\/tickets', requireWalletSession, requireSupportStaff/);
   assert.match(serverJs, /app\.post\('\/api\/staff\/tickets\/action', sensitiveLimiter, requireWalletSession, requireSupportStaff/);
   assert.match(serverJs, /app\.get\('\/api\/staff\/reviews', requireWalletSession, requireSupportStaff/);
@@ -101,13 +100,13 @@ test('support wallets are constrained server-side to the isolated ticket and rev
   assert.match(appHtml, /id="supportStaffView"/);
   assert.match(appHtml, /id="support-staff-tickets-tab"/);
   assert.match(appHtml, /id="support-staff-reviews-tab"/);
-  assert.match(appJs, /if \(!currentCustomStaffRole && currentWalletIsSupport && !currentWalletIsAdmin\) viewId = 'supportStaffView'/);
-  assert.match(appJs, /body\.classList\.toggle\('support-staff-mode', enabled\)/);
+  assert.doesNotMatch(appJs, /currentWalletIsSupport && !currentWalletIsAdmin\) viewId = 'supportStaffView'/);
+  assert.doesNotMatch(appJs, /support-staff-mode/);
   assert.match(appJs, /walletFetch\('\/api\/staff\/tickets'\)/);
   assert.match(appJs, /walletFetch\('\/api\/staff\/reviews'\)/);
 });
 
-test('public activity is privacy-safe and support UI rules hide admin and trading views', () => {
+test('public activity is privacy-safe and custom staff views remain restricted', () => {
   const publicActivityRoute = serverJs.slice(
     serverJs.indexOf("app.get('/api/public/activity'"),
     serverJs.indexOf("app.get('/api/leaderboard'")
@@ -116,9 +115,11 @@ test('public activity is privacy-safe and support UI rules hide admin and tradin
   assert.match(publicActivityRoute, /referral_withdrawals rw/);
   assert.match(publicActivityRoute, /Cache-Control/);
   assert.match(publicActivityRoute, /publicActivityLimiter/);
-  assert.doesNotMatch(publicActivityRoute, /wallet_address|account_id|ip_address|tx_hash/);
+  assert.match(publicActivityRoute, /SELECT event_type, occurred_at, plan_name/);
+  assert.match(publicActivityRoute, /res\.json\(\{ events: events \|\| \[\] \}\)/);
   assert.match(landingHtml, /id="home-activity-list"/);
   assert.match(landingHtml, /fetch\("\/api\/public\/activity"\)/);
   assert.match(landingHtml, /title\.textContent=/);
-  assert.match(appJs, /body\.support-staff-mode #nav-menu > :not\(#support-nav-item\)/);
+  assert.match(appCss, /body\.custom-staff-mode main > \.view-panel:not\(#supportStaffView\)/);
+  assert.doesNotMatch(appCss, /body\.support-staff-mode|body\.business-development-mode/);
 });

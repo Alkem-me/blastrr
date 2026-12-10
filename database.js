@@ -455,6 +455,15 @@ function initTables() {
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`);
     db.run('CREATE INDEX IF NOT EXISTS idx_business_development_tasks_officer_due ON business_development_tasks(officer_wallet, due_date, completed_at)');
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_sales_targets (
+      officer_wallet TEXT NOT NULL,
+      month TEXT NOT NULL,
+      target_usdt REAL NOT NULL CHECK(target_usdt >= 0),
+      set_by TEXT NOT NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(officer_wallet, month)
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_sales_targets_month ON business_development_sales_targets(month)');
     db.run(`CREATE TABLE IF NOT EXISTS business_development_invite_codes (
       officer_wallet TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,

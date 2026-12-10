@@ -719,6 +719,14 @@
         .bd-admin-crm-summary span, .bd-crm-summary span { display: block; color: #94a3b8; font-size: 11px; }
         .bd-admin-crm-summary strong, .bd-crm-summary strong { display: block; margin-top: 6px; color: #6ee7b7; font-size: 22px; }
         .bd-admin-crm-summary .has-alert strong, .bd-crm-summary .has-alert strong { color: #fbbf24; }
+        .bd-crm-summary article small { display: block; margin-top: 5px; color: #94a3b8; font-size: 11px; }
+        .bd-sales-goal { margin: 0 0 18px; padding: 14px; border: 1px solid var(--surface-border); border-radius: 12px; background: rgba(8, 13, 21, 0.62); }
+        .bd-sales-goal p { margin: 0; }
+        .bd-sales-goal-heading { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 9px; color: #cbd5e1; font-size: 13px; }
+        .bd-sales-goal-heading span, .bd-sales-goal small { color: #94a3b8; }
+        .bd-sales-goal-track { height: 9px; overflow: hidden; border-radius: 999px; background: rgba(148, 163, 184, .14); }
+        .bd-sales-goal-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #34d399, #6ee7b7); }
+        .bd-sales-goal small { display: block; margin-top: 7px; font-size: 11px; }
         .bd-admin-crm-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
         .bd-admin-crm-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 9px; }
         .bd-admin-crm-filters input, .bd-admin-crm-filters select { min-width: 0; min-height: 40px; padding: 9px 10px; border: 1px solid var(--surface-border); border-radius: 8px; background: rgba(8, 13, 21, 0.8); color: var(--text-primary); font: inherit; }
@@ -2214,10 +2222,6 @@
         }
 
         .view-panel[hidden] { display: none !important; }
-        body.support-staff-mode #nav-menu > :not(#support-nav-item) { display: none !important; }
-        body.support-staff-mode main > .view-panel:not(#supportStaffView) { display: none !important; }
-        body.business-development-mode #nav-menu > :not(#business-development-nav-item) { display: none !important; }
-        body.business-development-mode main > .view-panel:not(#businessDevelopmentView) { display: none !important; }
         body.custom-staff-mode #nav-menu > :not(#support-nav-item):not(#business-development-nav-item):not(#staff-activity-nav-item) { display: none !important; }
         body.custom-staff-mode .console-navigation-menu > :not(#console-support-nav-item):not(#console-business-development-nav-item):not(#console-staff-activity-nav-item) { display: none !important; }
         body.custom-staff-mode main > .view-panel:not(#supportStaffView):not(#businessDevelopmentView):not(#staffActivityView) { display: none !important; }
