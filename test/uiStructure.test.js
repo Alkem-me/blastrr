@@ -73,11 +73,51 @@ test('trade entry shows the selected account balance and balance percentage shor
     assert.match(appHtml, new RegExp(`setOrderSizeFromBalance\\(${percentage}\\)`));
   }
   assert.match(appJs, /function setOrderSizeFromBalance\(percentage\)/);
-  assert.match(appJs, /Math\.floor\(balance \* percentage\) \/ 100/);
+  assert.match(appJs, /setOrderSizeFromMarginPercent\(percentage\)/);
+  assert.match(appJs, /size = Math\.floor\(\(size \+ Number\.EPSILON\) \* 100\) \/ 100/);
+  assert.match(appJs, /selected balance is below the minimum 0\.01 Forex lot/);
+  assert.doesNotMatch(appJs, /shortcuts\.hidden = isForex/);
   assert.match(appJs, /updateAvailableBalanceLabel\(marginInput\)/);
   assert.match(appJs, /const remainingBalance = hasEstimate \? balance - estimatedMargin : balance/);
   assert.match(appCss, /\.selected-account-balance \{ display: flex/);
   assert.match(appCss, /\.balance-shortcut:disabled/);
+});
+
+test('balance sizing converts Forex margin to lots without rounding above available balance', () => {
+  const marginPercentFunction = appJs.match(/function setOrderSizeFromMarginPercent\(value\) \{[\s\S]*?\n        \}/)?.[0];
+  const balanceShortcutFunction = appJs.match(/function setOrderSizeFromBalance\(percentage\) \{[\s\S]*?\n        \}/)?.[0];
+  assert.ok(marginPercentFunction && balanceShortcutFunction);
+
+  const sizeInput = { value: '' };
+  const feedback = [];
+  const context = {
+    activeAccount: { current_balance: 100000 },
+    currentLivePrice: 1.1,
+    document: {
+      getElementById(id) {
+        return {
+          'order-size-usd': sizeInput,
+          'order-symbol': { value: 'EURUSD' },
+          'order-price': { value: '1.1' }
+        }[id] || null;
+      }
+    },
+    marketsData: [{ symbol: 'EURUSD', asset_class: 'FOREX', quote_currency: 'USD', lot_units: 100000 }],
+    getClientForexQuoteToUsdRate: () => 1,
+    calculateMetrics: () => {},
+    setTradeFeedback: message => feedback.push(message)
+  };
+  vm.runInNewContext(`${marginPercentFunction}\n${balanceShortcutFunction}\nsetOrderSizeFromBalance(100);`, context);
+
+  assert.equal(sizeInput.value, '0.90');
+  assert.ok(Number(sizeInput.value) * 100000 * 1.1 <= context.activeAccount.current_balance);
+  assert.deepEqual(feedback, []);
+
+  sizeInput.value = '';
+  context.activeAccount.current_balance = 500;
+  vm.runInNewContext('setOrderSizeFromBalance(100);', context);
+  assert.equal(sizeInput.value, '');
+  assert.match(feedback[0], /below the minimum 0\.01 Forex lot/);
 });
 
 test('documentation hub is searchable, structured, and linked from the main entry points', () => {
