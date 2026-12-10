@@ -170,6 +170,7 @@ let connectedWallet = null;
                 let tradeOverlayPointerLeaveHost = null;
         let maintenanceStatuses = {};
         let maintenanceMessage = '';
+        let marketTickerEnabled = true;
         let currentWalletIsAdmin = false;
         let currentWalletIsSupport = false;
         let currentWalletIsBusinessDevelopment = false;
@@ -2713,6 +2714,13 @@ let connectedWallet = null;
             connectMarketDataStream();
         }
 
+        function updateMarketPriceTickerVisibility() {
+            const ticker = document.querySelector('.market-price-ticker');
+            if (!ticker) return;
+            ticker.classList.toggle('is-disabled', !marketTickerEnabled);
+            ticker.setAttribute('aria-hidden', String(!marketTickerEnabled));
+        }
+
         function connectMarketDataStream() {
             if (marketDataStream || !dashboardAuthenticated || walletSoftLocked) return;
             const controller = new AbortController();
@@ -3283,6 +3291,8 @@ let connectedWallet = null;
                     (data.pages || []).map(page => [page.page_id, Number(page.is_offline) === 1])
                 );
                 maintenanceMessage = data.outage_message || '';
+                marketTickerEnabled = data.market_ticker_enabled !== false;
+                updateMarketPriceTickerVisibility();
                 updateMaintenanceNavigation();
                 const activeView = document.querySelector('.view-panel.active')?.id;
                 const activePageId = maintenanceViewPages[activeView];
@@ -10402,6 +10412,8 @@ let connectedWallet = null;
                 container.querySelectorAll('input[type="checkbox"]').forEach(input => {
                     input.checked = Boolean(settings.get(input.value));
                 });
+                const marketTickerToggle = document.getElementById('admin-maintenance-market-ticker');
+                if (marketTickerToggle) marketTickerToggle.checked = data.market_ticker_enabled !== false;
                 if (message) message.value = data.outage_message || '';
                 if (feedback) feedback.textContent = '';
             } catch (error) {
@@ -10427,14 +10439,19 @@ let connectedWallet = null;
                 const response = await fetch('/api/admin/maintenance/save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ...authorization, offline_pages: offlinePages, outage_message: message })
+                    body: JSON.stringify({
+                        ...authorization,
+                        offline_pages: offlinePages,
+                        outage_message: message,
+                        market_ticker_enabled: document.getElementById('admin-maintenance-market-ticker')?.checked !== false
+                    })
                 });
                 const data = await readAdminApiResponse(response, '/api/admin/maintenance/save');
                 if (!response.ok) throw new Error(data.error || 'Unable to save maintenance settings.');
                 await loadMaintenanceStatus();
                 if (feedback) feedback.textContent = offlinePages.length
                     ? `Maintenance enabled for ${offlinePages.length} ${offlinePages.length === 1 ? 'page' : 'pages'}.`
-                    : 'All selected services are online.';
+                    : 'Maintenance settings saved. All selected services are online.';
             } catch (error) {
                 console.error(error);
                 if (feedback) feedback.textContent = error.message;

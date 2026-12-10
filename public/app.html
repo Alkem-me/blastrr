@@ -1535,6 +1535,9 @@
                             <button class="admin-menu-link" type="button" data-admin-destination="admin-maintenance-panel">
                                 <span class="admin-menu-link-copy"><strong>Maintenance mode</strong><small>Take pages offline with a notice</small></span>
                             </button>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-market-ticker-card">
+                                <span class="admin-menu-link-copy"><strong>Market ticker</strong><small>Jump to the scrolling market data toggle</small></span>
+                            </button>
                         </details>
                     </nav>
                 </aside>
@@ -1969,6 +1972,12 @@
                 <div class="card">
                     <div class="card-title">Service maintenance</div>
                     <p class="support-note">Select the pages to take offline. Visitors will see your outage message instead. Admin Control remains available so you can restore services after updates.</p>
+                    <div id="admin-market-ticker-card" class="maintenance-feature-setting">
+                        <label for="admin-maintenance-market-ticker">
+                            <input id="admin-maintenance-market-ticker" type="checkbox" checked>
+                            <span><strong>Show scrolling market data ticker</strong><small>Turn the fixed market-price marquee on or off for everyone. Trading market data continues to work when the ticker is hidden.</small></span>
+                        </label>
+                    </div>
                     <div id="admin-maintenance-pages" class="maintenance-page-options">
                         <label><input type="checkbox" value="home"> Homepage</label>
                         <label><input type="checkbox" value="trade"> Trading Terminal</label>

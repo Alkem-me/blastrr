@@ -6235,10 +6235,18 @@ app.get('/api/maintenance/status', (req, res) => {
     [],
     (err, pages) => {
       if (err) return res.status(500).json({ error: 'Unable to load site maintenance status.' });
-      res.json({
-        pages: pages || [],
-        outage_message: pages?.find(page => page.outage_message)?.outage_message || ''
-      });
+      db.get(
+        `SELECT is_enabled FROM site_feature_settings WHERE feature_key = 'market_ticker'`,
+        [],
+        (settingsErr, setting) => {
+          if (settingsErr) return res.status(500).json({ error: 'Unable to load market ticker status.' });
+          res.json({
+            pages: pages || [],
+            outage_message: pages?.find(page => page.outage_message)?.outage_message || '',
+            market_ticker_enabled: Number(setting?.is_enabled ?? 1) === 1
+          });
+        }
+      );
     }
   );
 });
@@ -6249,10 +6257,18 @@ app.post('/api/admin/maintenance/load', sensitiveLimiter, requireTradeSignature,
     [],
     (err, pages) => {
       if (err) return res.status(500).json({ error: 'Unable to load maintenance settings.' });
-      res.json({
-        pages: pages || [],
-        outage_message: pages?.find(page => page.outage_message)?.outage_message || ''
-      });
+      db.get(
+        `SELECT is_enabled FROM site_feature_settings WHERE feature_key = 'market_ticker'`,
+        [],
+        (settingsErr, setting) => {
+          if (settingsErr) return res.status(500).json({ error: 'Unable to load market ticker settings.' });
+          res.json({
+            pages: pages || [],
+            outage_message: pages?.find(page => page.outage_message)?.outage_message || '',
+            market_ticker_enabled: Number(setting?.is_enabled ?? 1) === 1
+          });
+        }
+      );
     }
   );
 });
@@ -6260,10 +6276,14 @@ app.post('/api/admin/maintenance/load', sensitiveLimiter, requireTradeSignature,
 app.post('/api/admin/maintenance/save', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
   const offlinePages = req.body?.offline_pages;
   const outageMessage = typeof req.body?.outage_message === 'string' ? req.body.outage_message.trim() : '';
+  const marketTickerEnabled = req.body?.market_ticker_enabled;
   if (!Array.isArray(offlinePages) ||
       offlinePages.some(pageId => typeof pageId !== 'string' || !MAINTENANCE_PAGE_IDS.includes(pageId)) ||
       new Set(offlinePages).size !== offlinePages.length) {
     return res.status(400).json({ error: 'Choose valid pages to place under maintenance.' });
+  }
+  if (marketTickerEnabled !== undefined && typeof marketTickerEnabled !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether the market ticker is enabled.' });
   }
   if (outageMessage.length > 1000 || (offlinePages.length > 0 && !outageMessage)) {
     return res.status(400).json({ error: 'Enter an outage message of up to 1,000 characters for selected pages.' });
@@ -6276,12 +6296,25 @@ app.post('/api/admin/maintenance/save', sensitiveLimiter, requireTradeSignature,
     db.run('BEGIN IMMEDIATE', beginErr => {
       if (beginErr) return res.status(500).json({ error: 'Unable to start maintenance settings update.' });
       let index = 0;
+      const commitSettings = () => db.run('COMMIT', commitErr => {
+        if (commitErr) return rollback('Unable to save maintenance settings.');
+        res.json({ success: true });
+      });
       const saveNextPage = () => {
         if (index >= MAINTENANCE_PAGE_IDS.length) {
-          return db.run('COMMIT', commitErr => {
-            if (commitErr) return rollback('Unable to save maintenance settings.');
-            res.json({ success: true });
-          });
+          if (marketTickerEnabled === undefined) return commitSettings();
+          return db.run(
+            `INSERT INTO site_feature_settings (feature_key, is_enabled, updated_by, updated_at)
+             VALUES ('market_ticker', ?, ?, CURRENT_TIMESTAMP)
+             ON CONFLICT(feature_key) DO UPDATE SET
+               is_enabled = excluded.is_enabled,
+               updated_by = excluded.updated_by,
+               updated_at = CURRENT_TIMESTAMP`,
+            [marketTickerEnabled ? 1 : 0, wallet],
+            featureErr => featureErr
+              ? rollback('Unable to save market ticker setting.')
+              : commitSettings()
+          );
         }
         const pageId = MAINTENANCE_PAGE_IDS[index++];
         db.run(
