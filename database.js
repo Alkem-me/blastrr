@@ -433,6 +433,28 @@ function initTables() {
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`);
     db.run('CREATE INDEX IF NOT EXISTS idx_business_development_assignments_officer ON business_development_creator_assignments(officer_wallet, updated_at DESC)');
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_crm (
+      creator_wallet TEXT PRIMARY KEY,
+      officer_wallet TEXT NOT NULL,
+      stage TEXT NOT NULL DEFAULT 'NEW' CHECK(stage IN ('NEW', 'CONTACTED', 'QUALIFIED', 'ACTIVE', 'ON_HOLD', 'CLOSED')),
+      company_name TEXT NOT NULL DEFAULT '',
+      contact_name TEXT NOT NULL DEFAULT '',
+      contact_email TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_crm_officer_stage ON business_development_crm(officer_wallet, stage)');
+    db.run(`CREATE TABLE IF NOT EXISTS business_development_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      creator_wallet TEXT NOT NULL,
+      officer_wallet TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      due_date TEXT NOT NULL,
+      completed_at DATETIME,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_business_development_tasks_officer_due ON business_development_tasks(officer_wallet, due_date, completed_at)');
     db.run(`CREATE TABLE IF NOT EXISTS business_development_invite_codes (
       officer_wallet TEXT PRIMARY KEY,
       code TEXT NOT NULL UNIQUE,

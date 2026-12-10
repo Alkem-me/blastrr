@@ -198,6 +198,8 @@ let connectedWallet = null;
         let businessDevelopmentHeartbeatTimer = null;
         let businessDevelopmentCreators = [];
         let businessDevelopmentSelectedCreator = null;
+        let businessDevelopmentSegment = 'leads';
+        let adminBusinessDevelopmentCreators = [];
         let adminBusinessDevelopmentConversationId = null;
         let adminBusinessDevelopmentCreatorWallet = null;
         const maintenanceViewPages = {
@@ -3433,6 +3435,9 @@ let connectedWallet = null;
             const startButton = document.getElementById('staff-shift-start');
             const endButton = document.getElementById('staff-shift-end');
             const presenceButton = document.getElementById('staff-shift-presence');
+            const bdStartButton = document.getElementById('bd-staff-shift-start');
+            const bdEndButton = document.getElementById('bd-staff-shift-end');
+            const bdPresenceButton = document.getElementById('bd-staff-shift-presence');
             const dialog = document.getElementById('staff-shift-start-dialog');
             const checkbox = document.getElementById('staff-shift-agreement-checkbox');
             const acceptButton = document.getElementById('staff-shift-agreement-submit');
@@ -3442,6 +3447,15 @@ let connectedWallet = null;
                 if (checkbox) checkbox.checked = false;
                 if (acceptButton) acceptButton.disabled = true;
                 dialog?.showModal();
+            });
+            bdStartButton?.addEventListener('click', () => startButton?.click());
+            bdEndButton?.addEventListener('click', () => endButton?.click());
+            bdPresenceButton?.addEventListener('click', () => presenceButton?.click());
+            document.getElementById('bd-open-shift-calendar')?.addEventListener('click', () => {
+                const calendar = document.getElementById('staff-daily-calendar');
+                if (!calendar) return;
+                calendar.open = true;
+                calendar.scrollIntoView({ behavior: 'smooth', block: 'start' });
             });
             checkbox?.addEventListener('change', () => {
                 if (acceptButton) acceptButton.disabled = !checkbox.checked;
@@ -3485,8 +3499,10 @@ let connectedWallet = null;
                     }
                     await loadCurrentStaffShift();
                     if (feedback) feedback.textContent = 'Shift ended.';
+                    showStaffShiftToast('Shift ended. Your activity has been finalized.');
                 } catch (error) {
                     if (feedback) feedback.textContent = error.message;
+                    showStaffShiftToast(error.message);
                 }
             });
             presenceButton?.addEventListener('click', async () => {
@@ -3685,9 +3701,13 @@ let connectedWallet = null;
         function renderStaffShiftBanner(data) {
             const shift = data.shift;
             const status = document.getElementById('staff-shift-status');
+            const bdStatus = document.getElementById('bd-staff-shift-status');
             const startButton = document.getElementById('staff-shift-start');
             const presenceButton = document.getElementById('staff-shift-presence');
             const endButton = document.getElementById('staff-shift-end');
+            const bdStartButton = document.getElementById('bd-staff-shift-start');
+            const bdPresenceButton = document.getElementById('bd-staff-shift-presence');
+            const bdEndButton = document.getElementById('bd-staff-shift-end');
             const metrics = document.getElementById('staff-shift-metrics');
             const hourMeter = document.getElementById('staff-shift-hour-meter');
             const pendingNotes = document.getElementById('staff-shift-pending-notes');
@@ -3697,10 +3717,17 @@ let connectedWallet = null;
             status.textContent = active
                 ? `${shift.presence_status === 'ON_BREAK' ? 'On break' : 'Working'} · Shift started ${new Date(Number(shift.started_at)).toLocaleString()} · target ${Number(shift.target_active_percent)}%`
                 : 'No active shift — start one before using your staff workspace.';
+            if (bdStatus) bdStatus.textContent = status.textContent;
             startButton.hidden = active;
             presenceButton.hidden = !active;
             presenceButton.textContent = shift?.presence_status === 'ON_BREAK' ? 'Resume working' : 'Mark as on break';
             endButton.hidden = !active;
+            if (bdStartButton) bdStartButton.hidden = active;
+            if (bdPresenceButton) {
+                bdPresenceButton.hidden = !active;
+                bdPresenceButton.textContent = presenceButton.textContent;
+            }
+            if (bdEndButton) bdEndButton.hidden = !active;
             const shiftDurationSeconds = active
                 ? Math.max(Number(shift.total_seconds) || 0, Math.floor((Date.now() - Number(shift.started_at)) / 1000))
                 : 0;
@@ -8675,22 +8702,16 @@ let connectedWallet = null;
         function renderBusinessDevelopmentPresence(presence) {
             if (!presence) return;
             const label = document.getElementById('bd-office-status');
-            const breakButton = document.getElementById('bd-break-toggle');
             const start = document.getElementById('bd-office-start');
             const end = document.getElementById('bd-office-end');
             const timezone = document.getElementById('bd-timezone');
             if (label) {
-                const status = presence.status === 'ON_BREAK' ? 'On break' : 'Available';
                 const office = presence.office_hours_status === 'IN_OFFICE_HOURS'
                     ? 'Within office hours'
                     : presence.office_hours_status === 'INVALID_TIMEZONE'
                         ? 'Timezone unavailable'
                         : 'Outside office hours';
-                label.textContent = `${status} · ${office} · ${presence.office_start}–${presence.office_end} (${presence.timezone})`;
-            }
-            if (breakButton) {
-                breakButton.textContent = presence.status === 'ON_BREAK' ? 'End break' : 'Start break';
-                breakButton.dataset.action = presence.status === 'ON_BREAK' ? 'BREAK_END' : 'BREAK_START';
+                label.textContent = `Office hours: ${office} · ${presence.office_start}–${presence.office_end} (${presence.timezone})`;
             }
             if (start) start.value = presence.office_start;
             if (end) end.value = presence.office_end;
@@ -8720,22 +8741,74 @@ let connectedWallet = null;
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Unable to load assigned creators.');
             businessDevelopmentCreators = data.creators || [];
-            container.innerHTML = businessDevelopmentCreators.length
-                ? businessDevelopmentCreators.map(creator => `
-                    <button class="bd-creator-card" type="button" aria-pressed="${String(businessDevelopmentSelectedCreator === creator.creator_wallet)}" data-bd-creator="${escapeHTML(creator.creator_wallet)}">
-                        <span><strong>${escapeHTML(creator.username || creator.creator_wallet)}</strong><br><small>${escapeHTML(creator.discount_code || 'No referral code')} · ${escapeHTML(String(creator.creator_status || 'Creator profile'))}</small></span>
-                        <span><strong>${formatBusinessDevelopmentMoney(creator.network_value_usdt)}</strong><br><small>${Number(creator.network_users) || 0} network users · ${Number(creator.confirmed_sales_count) || 0} confirmed sales · ${Number(creator.referral_pct) || 0}% commission</small></span>
-                    </button>`).join('')
-                : '<p class="account-chart-empty">No creators are assigned to your workspace yet. Ask an administrator to assign your portfolio.</p>';
+            renderBusinessDevelopmentCreators();
+            attachBusinessDevelopmentCrmFilters();
             container.onclick = async event => {
                 const button = event.target.closest('[data-bd-creator]');
                 if (!button) return;
                 businessDevelopmentSelectedCreator = button.dataset.bdCreator;
-                container.querySelectorAll('[data-bd-creator]').forEach(item =>
-                    item.setAttribute('aria-pressed', String(item.dataset.bdCreator === businessDevelopmentSelectedCreator))
-                );
+                renderBusinessDevelopmentCreators();
                 await loadBusinessDevelopmentCreator(businessDevelopmentSelectedCreator);
             };
+        }
+
+        function renderBusinessDevelopmentCreators() {
+            const container = document.getElementById('bd-creators-list');
+            if (!container) return;
+            const summary = document.getElementById('bd-crm-summary');
+            const accounts = businessDevelopmentCreators.filter(creator => String(creator.creator_status || '').toUpperCase() === 'APPROVED').length;
+            const openTasks = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.open_task_count) || 0), 0);
+            const overdueTasks = businessDevelopmentCreators.reduce((sum, creator) => sum + (Number(creator.overdue_task_count) || 0), 0);
+            if (summary) {
+                summary.innerHTML = `
+                    <article><span>Leads</span><strong>${businessDevelopmentCreators.length - accounts}</strong></article>
+                    <article><span>Accounts</span><strong>${accounts}</strong></article>
+                    <article><span>Open follow-ups</span><strong>${openTasks}</strong></article>
+                    <article class="${overdueTasks ? 'has-alert' : ''}"><span>Overdue follow-ups</span><strong>${overdueTasks}</strong></article>`;
+            }
+            const query = document.getElementById('bd-creator-search')?.value.trim().toLowerCase() || '';
+            const stage = document.getElementById('bd-stage-filter')?.value || '';
+            const creators = businessDevelopmentCreators.filter(creator => {
+                const isAccount = String(creator.creator_status || '').toUpperCase() === 'APPROVED';
+                const matchesSegment = businessDevelopmentSegment === 'all' ||
+                    (businessDevelopmentSegment === 'accounts' ? isAccount : !isAccount);
+                const searchable = [
+                    creator.username, creator.creator_wallet, creator.discount_code,
+                    creator.company_name, creator.contact_name, creator.contact_email, creator.contact_phone
+                ].join(' ').toLowerCase();
+                return matchesSegment && (!stage || creator.crm_stage === stage) && (!query || searchable.includes(query));
+            });
+            document.querySelectorAll('[data-bd-segment]').forEach(button =>
+                button.setAttribute('aria-pressed', String(button.dataset.bdSegment === businessDevelopmentSegment))
+            );
+            container.innerHTML = creators.length
+                ? creators.map(creator => `
+                    <button class="bd-creator-card" type="button" aria-pressed="${String(businessDevelopmentSelectedCreator === creator.creator_wallet)}" data-bd-creator="${escapeHTML(creator.creator_wallet)}">
+                        <span><strong>${escapeHTML(creator.username || creator.creator_wallet)}</strong><br><small>${escapeHTML(creator.company_name || creator.discount_code || 'No company or referral code')} · ${escapeHTML(String(creator.creator_status || 'Creator profile'))}</small></span>
+                        <span><strong>${escapeHTML(String(creator.crm_stage || 'NEW').replaceAll('_', ' '))}</strong><br><small>${formatBusinessDevelopmentMoney(creator.network_value_usdt)} · ${Number(creator.confirmed_sales_count) || 0} sales · ${Number(creator.open_task_count) || 0} open follow-ups${creator.next_follow_up ? ` · Due ${escapeHTML(creator.next_follow_up)}` : ''}</small></span>
+                    </button>`).join('')
+                : '<p class="account-chart-empty">No leads or accounts match these filters.</p>';
+        }
+
+        function attachBusinessDevelopmentCrmFilters() {
+            const search = document.getElementById('bd-creator-search');
+            const stage = document.getElementById('bd-stage-filter');
+            if (search && search.dataset.listenerAttached !== 'true') {
+                search.dataset.listenerAttached = 'true';
+                search.addEventListener('input', renderBusinessDevelopmentCreators);
+            }
+            if (stage && stage.dataset.listenerAttached !== 'true') {
+                stage.dataset.listenerAttached = 'true';
+                stage.addEventListener('change', renderBusinessDevelopmentCreators);
+            }
+            document.querySelectorAll('[data-bd-segment]').forEach(button => {
+                if (button.dataset.listenerAttached === 'true') return;
+                button.dataset.listenerAttached = 'true';
+                button.addEventListener('click', () => {
+                    businessDevelopmentSegment = button.dataset.bdSegment;
+                    renderBusinessDevelopmentCreators();
+                });
+            });
         }
 
         function renderBusinessDevelopmentNetworkNode(node, network, depth = 1, ancestors = new Set()) {
@@ -8763,6 +8836,7 @@ let connectedWallet = null;
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load creator details.');
                 const creator = data.creator || {};
+                const tasks = data.tasks || [];
                 const network = data.network || [];
                 const directUsers = network.filter(node => Number(node.depth) === 1);
                 const allReferrals = network.filter(node => Number(node.depth) > 0);
@@ -8774,6 +8848,22 @@ let connectedWallet = null;
                         <div><span>Confirmed network sales</span><strong>${allReferrals.reduce((sum, user) => sum + (Number(user.confirmed_sales_count) || 0), 0)}</strong></div>
                         <div><span>Network sales value</span><strong>${formatBusinessDevelopmentMoney(allReferrals.reduce((sum, user) => sum + (Number(user.sales_value_usdt) || 0), 0))}</strong></div>
                     </div>
+                    <form id="bd-crm-form" class="bd-crm-form">
+                        <h3>Relationship details</h3>
+                        <label>Pipeline stage
+                            <select id="bd-crm-stage" required>
+                                ${[['NEW', 'New'], ['CONTACTED', 'Contacted'], ['QUALIFIED', 'Qualified'], ['ACTIVE', 'Active'], ['ON_HOLD', 'On hold'], ['CLOSED', 'Closed']].map(([value, label]) => `<option value="${value}"${(creator.crm_stage || 'NEW') === value ? ' selected' : ''}>${label}</option>`).join('')}
+                            </select>
+                        </label>
+                        <div class="bd-crm-contact-grid">
+                            <label>Company <input id="bd-crm-company" maxlength="160" value="${escapeHTML(creator.company_name || '')}"></label>
+                            <label>Contact name <input id="bd-crm-contact" maxlength="120" value="${escapeHTML(creator.contact_name || '')}"></label>
+                            <label>Email <input id="bd-crm-email" type="email" maxlength="254" value="${escapeHTML(creator.contact_email || '')}"></label>
+                            <label>Phone <input id="bd-crm-phone" type="tel" maxlength="80" value="${escapeHTML(creator.contact_phone || '')}"></label>
+                        </div>
+                        <button class="btn-wallet" type="submit">Save relationship</button>
+                        <p id="bd-crm-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                    </form>
                     <p><strong>Referral code:</strong> <code>${escapeHTML(creator.discount_code || 'Not set')}</code></p>
                     <p><strong>Community size:</strong> ${escapeHTML(creator.community_size || 'Not provided')}</p>
                     <p><strong>Community:</strong> ${escapeHTML(creator.community_description || 'Not provided')}</p>
@@ -8782,6 +8872,17 @@ let connectedWallet = null;
                     <div class="bd-network-tree">${directUsers.length
                         ? directUsers.map(node => renderBusinessDevelopmentNetworkNode(node, network)).join('')
                         : '<p class="account-chart-empty">No referred users yet.</p>'}</div>
+                    <div class="bd-crm-tasks">
+                        <h3>Follow-ups</h3>
+                        <form id="bd-task-form" class="bd-task-form">
+                            <label>Task <input id="bd-task-title" maxlength="160" required placeholder="Prepare campaign proposal"></label>
+                            <label>Due date <input id="bd-task-due-date" type="date" required></label>
+                            <label>Details <input id="bd-task-description" maxlength="1000" placeholder="Next step or context"></label>
+                            <button class="btn-wallet" type="submit">Add follow-up</button>
+                            <p id="bd-task-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                        </form>
+                        <div id="bd-tasks-list" class="support-card-list">${renderBusinessDevelopmentCrmTasks(tasks)}</div>
+                    </div>
                     <form id="bd-creator-promo-request-form" class="admin-search-form">
                         <div class="form-group"><label for="bd-promo-target">Promo request recipient</label><input id="bd-promo-target" type="text" value="${escapeHTML(creator.username || creatorWallet)}" readonly></div>
                     </form>`;
@@ -8794,10 +8895,19 @@ let connectedWallet = null;
                 }
                 await loadBusinessDevelopmentMessages(creatorWallet);
                 attachBusinessDevelopmentFormHandlers();
+                attachBusinessDevelopmentCrmHandlers(creatorWallet);
             } catch (error) {
                 console.error(error);
                 if (detail) detail.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
             }
+        }
+
+        function renderBusinessDevelopmentCrmTasks(tasks) {
+            return tasks.length ? tasks.map(task => `<article class="bd-task-card${task.completed_at ? ' is-complete' : ''}">
+                <div><strong>${escapeHTML(task.title)}</strong><p class="support-ticket-meta">Due ${escapeHTML(new Date(`${task.due_date}T00:00:00`).toLocaleDateString())}${task.completed_at ? ` · Completed ${escapeHTML(new Date(task.completed_at).toLocaleDateString())}` : ''}</p>
+                ${task.description ? `<p>${escapeHTML(task.description)}</p>` : ''}</div>
+                <button class="btn-wallet" type="button" data-bd-task="${Number(task.id)}" data-bd-task-action="${task.completed_at ? 'REOPEN' : 'COMPLETE'}">${task.completed_at ? 'Reopen' : 'Complete'}</button>
+            </article>`).join('') : '<p class="account-chart-empty">No follow-ups yet. Add a task to keep the next step visible.</p>';
         }
 
         async function loadBusinessDevelopmentMessages(creatorWallet) {
@@ -8923,25 +9033,6 @@ let connectedWallet = null;
                     }
                 });
             }
-            const breakButton = document.getElementById('bd-break-toggle');
-            if (breakButton && breakButton.dataset.listenerAttached !== 'true') {
-                breakButton.dataset.listenerAttached = 'true';
-                breakButton.addEventListener('click', async () => {
-                    const feedback = document.getElementById('bd-presence-feedback');
-                    try {
-                        const response = await walletFetch('/api/bd/presence', {
-                            method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ action: breakButton.dataset.action })
-                        });
-                        const data = await response.json();
-                        if (!response.ok) throw new Error(data.error || 'Unable to update work status.');
-                        renderBusinessDevelopmentPresence(data.presence);
-                        if (feedback) feedback.textContent = 'Work status updated.';
-                    } catch (error) {
-                        if (feedback) feedback.textContent = error.message;
-                    }
-                });
-            }
             const hoursForm = document.getElementById('bd-office-hours-form');
             if (hoursForm && hoursForm.dataset.listenerAttached !== 'true') {
                 hoursForm.dataset.listenerAttached = 'true';
@@ -9044,6 +9135,84 @@ let connectedWallet = null;
                         promoForm.reset();
                         await loadBusinessDevelopmentPromoRequests();
                     } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+        }
+
+        function attachBusinessDevelopmentCrmHandlers(creatorWallet) {
+            const crmForm = document.getElementById('bd-crm-form');
+            if (crmForm) {
+                crmForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('bd-crm-feedback');
+                    try {
+                        const response = await walletFetch('/api/bd/crm', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                creator_wallet: creatorWallet,
+                                stage: document.getElementById('bd-crm-stage')?.value,
+                                company_name: document.getElementById('bd-crm-company')?.value,
+                                contact_name: document.getElementById('bd-crm-contact')?.value,
+                                contact_email: document.getElementById('bd-crm-email')?.value,
+                                contact_phone: document.getElementById('bd-crm-phone')?.value
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to save relationship details.');
+                        if (feedback) feedback.textContent = 'Relationship details saved.';
+                        await loadBusinessDevelopmentCreators();
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const taskForm = document.getElementById('bd-task-form');
+            const dueDate = document.getElementById('bd-task-due-date');
+            if (dueDate && !dueDate.value) {
+                const today = new Date();
+                dueDate.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+            }
+            if (taskForm) {
+                taskForm.addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const feedback = document.getElementById('bd-task-feedback');
+                    try {
+                        const response = await walletFetch('/api/bd/tasks', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                creator_wallet: creatorWallet,
+                                title: document.getElementById('bd-task-title')?.value,
+                                due_date: document.getElementById('bd-task-due-date')?.value,
+                                description: document.getElementById('bd-task-description')?.value
+                            })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to add follow-up.');
+                        await loadBusinessDevelopmentCreator(creatorWallet);
+                    } catch (error) {
+                        if (feedback) feedback.textContent = error.message;
+                    }
+                });
+            }
+            const tasks = document.getElementById('bd-tasks-list');
+            if (tasks) {
+                tasks.addEventListener('click', async event => {
+                    const button = event.target.closest('[data-bd-task]');
+                    if (!button) return;
+                    button.disabled = true;
+                    const feedback = document.getElementById('bd-task-feedback');
+                    try {
+                        const response = await walletFetch('/api/bd/tasks/action', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ task_id: Number(button.dataset.bdTask), action: button.dataset.bdTaskAction })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to update follow-up.');
+                        await loadBusinessDevelopmentCreator(creatorWallet);
+                    } catch (error) {
+                        button.disabled = false;
                         if (feedback) feedback.textContent = error.message;
                     }
                 });
@@ -10216,11 +10385,20 @@ let connectedWallet = null;
                 if (select) select.innerHTML = staff.length
                     ? `<option value="">Select an officer</option>${staff.map(member => `<option value="${escapeHTML(member.wallet_address)}">${escapeHTML(member.wallet_address)}</option>`).join('')}`
                     : '<option value="">No active officers</option>';
-                container.innerHTML = staff.length ? staff.map(member => `
-                    <article class="support-ticket-card admin-support-staff-card">
+                container.innerHTML = staff.length ? staff.map(member => {
+                    const shiftStatus = member.active_shift_status
+                        ? `${member.active_shift_status === 'ON_BREAK' ? 'On break' : 'Working'} · started ${new Date(Number(member.active_shift_started_at)).toLocaleString()}`
+                        : 'Off shift';
+                    const staffActivity = member.last_staff_activity
+                        ? `${member.last_staff_action || 'Staff action'} · ${new Date(Number(member.last_staff_activity)).toLocaleString()}`
+                        : 'No tracked shift activity';
+                    return `<article class="support-ticket-card admin-support-staff-card">
                         <div><strong>${escapeHTML(member.role_name || 'Business Development')}</strong><p class="support-ticket-meta"><code>${escapeHTML(member.wallet_address)}</code><br>
-                        ${Number(member.assigned_creators) || 0} assigned creators · Last activity ${escapeHTML(member.last_activity ? new Date(member.last_activity).toLocaleString() : 'none')}</p></div>
-                    </article>`).join('') : '<p class="account-chart-empty">No active Business Development officers.</p>';
+                        ${Number(member.assigned_creators) || 0} assigned creators · ${escapeHTML(shiftStatus)}<br>
+                        ${formatStaffDuration(member.active_shift_active_seconds)} active · ${formatStaffDuration(member.active_shift_inactive_seconds)} inactive · Last tracked activity: ${escapeHTML(staffActivity)}<br>
+                        Last CRM activity ${escapeHTML(member.last_activity ? new Date(member.last_activity).toLocaleString() : 'none')}</p></div>
+                    </article>`;
+                }).join('') : '<p class="account-chart-empty">No active Business Development officers.</p>';
             } catch (error) {
                 container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
             }
@@ -10235,6 +10413,9 @@ let connectedWallet = null;
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load creator assignments.');
                 const creators = data.creators || [];
+                adminBusinessDevelopmentCreators = creators;
+                renderAdminBusinessDevelopmentCrm();
+                attachAdminBusinessDevelopmentCrmFilters();
                 select.innerHTML = creators.length
                     ? `<option value="">Select a creator</option>${creators.map(creator => `<option value="${escapeHTML(creator.wallet_address)}">${escapeHTML(creator.username)}${creator.officer_wallet ? ` · assigned to ${escapeHTML(creator.officer_username || creator.officer_wallet)}` : ''}</option>`).join('')}`
                     : '<option value="">No creator profiles</option>';
@@ -10246,6 +10427,65 @@ let connectedWallet = null;
                     </article>`).join('') : '<p class="account-chart-empty">No creator profiles are available to assign.</p>';
             } catch (error) {
                 container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        function renderAdminBusinessDevelopmentCrm() {
+            const summary = document.getElementById('admin-bd-crm-summary');
+            const container = document.getElementById('admin-bd-crm-pipeline');
+            if (!summary || !container) return;
+            const creators = adminBusinessDevelopmentCreators;
+            const assigned = creators.filter(creator => creator.officer_wallet);
+            const openTasks = assigned.reduce((sum, creator) => sum + (Number(creator.open_task_count) || 0), 0);
+            const overdueTasks = assigned.reduce((sum, creator) => sum + (Number(creator.overdue_task_count) || 0), 0);
+            summary.innerHTML = `
+                <article><span>Assigned relationships</span><strong>${assigned.length}</strong></article>
+                <article><span>Open follow-ups</span><strong>${openTasks}</strong></article>
+                <article class="${overdueTasks ? 'has-alert' : ''}"><span>Overdue follow-ups</span><strong>${overdueTasks}</strong></article>
+                <article><span>Qualified pipeline</span><strong>${assigned.filter(creator => creator.crm_stage === 'QUALIFIED').length}</strong></article>`;
+            const employeeFilter = document.getElementById('admin-bd-crm-officer-filter');
+            if (employeeFilter) {
+                const selectedOfficer = employeeFilter.value;
+                const employees = [...new Map(assigned.map(creator => [
+                    creator.officer_wallet,
+                    creator.officer_username || creator.officer_wallet
+                ])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+                employeeFilter.innerHTML = `<option value="">All employees</option>${employees.map(([wallet, name]) => `<option value="${escapeHTML(wallet)}">${escapeHTML(name)}</option>`).join('')}`;
+                if (employees.some(([wallet]) => wallet === selectedOfficer)) employeeFilter.value = selectedOfficer;
+            }
+            const query = document.getElementById('admin-bd-crm-search')?.value.trim().toLowerCase() || '';
+            const stage = document.getElementById('admin-bd-crm-stage-filter')?.value || '';
+            const officer = employeeFilter?.value.toLowerCase() || '';
+            const filtered = creators.filter(creator => {
+                const searchable = [
+                    creator.username, creator.wallet_address, creator.company_name,
+                    creator.contact_name, creator.contact_email, creator.contact_phone,
+                    creator.officer_username, creator.officer_wallet
+                ].join(' ').toLowerCase();
+                return (!query || searchable.includes(query)) &&
+                    (!stage || creator.crm_stage === stage) &&
+                    (!officer || String(creator.officer_wallet || '').toLowerCase() === officer);
+            });
+            container.innerHTML = filtered.length ? filtered.map(creator => {
+                const overdue = Number(creator.overdue_task_count) || 0;
+                const open = Number(creator.open_task_count) || 0;
+                return `<article class="bd-admin-crm-card${overdue ? ' has-overdue' : ''}">
+                    <div class="bd-admin-crm-card-heading">
+                        <div><strong>${escapeHTML(creator.username || creator.wallet_address)}</strong><p class="support-ticket-meta"><code>${escapeHTML(creator.wallet_address)}</code> · ${String(creator.creator_status || '').toUpperCase() === 'APPROVED' ? 'Account' : 'Lead'}</p></div>
+                        <span class="bd-crm-stage-badge">${escapeHTML(String(creator.crm_stage || 'NEW').replaceAll('_', ' '))}</span>
+                    </div>
+                    <p class="bd-admin-crm-contact"><strong>${escapeHTML(creator.company_name || 'Company not set')}</strong>${creator.contact_name ? ` · ${escapeHTML(creator.contact_name)}` : ''}${creator.contact_email ? ` · ${escapeHTML(creator.contact_email)}` : ''}${creator.contact_phone ? ` · ${escapeHTML(creator.contact_phone)}` : ''}</p>
+                    <div class="bd-admin-crm-card-footer"><span>Employee: ${escapeHTML(creator.officer_username || creator.officer_wallet || 'Unassigned')}</span><span>${open} open follow-up${open === 1 ? '' : 's'}${overdue ? ` · ${overdue} overdue` : ''}</span><span>Next: ${escapeHTML(creator.next_follow_up_title || 'None')}${creator.next_follow_up ? ` · ${escapeHTML(creator.next_follow_up)}` : ''}</span></div>
+                </article>`;
+            }).join('') : '<p class="account-chart-empty">No CRM relationships match these filters.</p>';
+        }
+
+        function attachAdminBusinessDevelopmentCrmFilters() {
+            for (const id of ['admin-bd-crm-search', 'admin-bd-crm-stage-filter', 'admin-bd-crm-officer-filter']) {
+                const input = document.getElementById(id);
+                if (!input || input.dataset.listenerAttached === 'true') continue;
+                input.dataset.listenerAttached = 'true';
+                input.addEventListener(id.endsWith('search') ? 'input' : 'change', renderAdminBusinessDevelopmentCrm);
             }
         }
 
