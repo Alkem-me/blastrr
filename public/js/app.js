@@ -2986,7 +2986,6 @@ let connectedWallet = null;
             const isForex = tradingMarketMode === 'FOREX';
             const sizeLabel = document.getElementById('order-size-label');
             const sizeInput = document.getElementById('order-size-usd');
-            const shortcuts = document.getElementById('order-size-shortcuts');
             const forexDetails = document.getElementById('forex-ticket-details');
             const marketHours = document.getElementById('market-hours-status');
             const selectedMarket = marketsData.find(market => market.symbol === document.getElementById('order-symbol')?.value);
@@ -2996,7 +2995,6 @@ let connectedWallet = null;
                 sizeInput.step = isForex ? '0.01' : 'any';
                 sizeInput.placeholder = isForex ? '0.10' : '500';
             }
-            if (shortcuts) shortcuts.hidden = isForex;
             if (forexDetails) forexDetails.hidden = !isForex;
             if (marketHours) {
                 marketHours.setAttribute('aria-label', isForex ? 'Forex majors trade 24 hours a day, five days a week' : 'Crypto markets trade 24/7/365');
@@ -3171,6 +3169,11 @@ let connectedWallet = null;
                     return;
                 }
                 size /= marginPerLot;
+                size = Math.floor((size + Number.EPSILON) * 100) / 100;
+                if (size < 0.01) {
+                    setTradeFeedback('The selected balance is below the minimum 0.01 Forex lot at the current price.');
+                    return;
+                }
             }
             input.value = size.toFixed(2);
             calculateMetrics();
@@ -10771,13 +10774,8 @@ let connectedWallet = null;
         }
 
         function setOrderSizeFromBalance(percentage) {
-            if (!activeAccount || ![25, 50, 100].includes(percentage)) return;
-            const balance = Math.max(0, Number(activeAccount.current_balance) || 0);
-            const amount = Math.floor(balance * percentage) / 100;
-            const input = document.getElementById('order-size-usd');
-            if (!input || amount <= 0) return;
-            input.value = amount.toFixed(2);
-            calculateMetrics();
+            if (![25, 50, 100].includes(percentage)) return;
+            setOrderSizeFromMarginPercent(percentage);
         }
 
         async function monitorClientStops() {
