@@ -37,7 +37,8 @@ test('admin operations report recorded money flows and protect live reads with t
   assert.match(appHtml, /id="admin-operations-feed"/);
   assert.match(appHtml, /id="admin-sales-total"/);
   assert.match(appHtml, /id="admin-verified-sales-count"/);
-  assert.match(appHtml, /admin-quick-actions/);
+  assert.match(appHtml, /class="admin-tools-menu" aria-label="Admin functions"/);
+  assert.match(appHtml, /id="admin-menu-badge-payouts"/);
   assert.match(appHtml, /id="admin-payout-queue-card"/);
   assert.match(appHtml, /id="admin-paid-out-total"/);
   assert.match(appJs, /setText\('admin-verified-sales-count', verifiedPurchases\.toLocaleString\(\)\)/);
@@ -46,6 +47,38 @@ test('admin operations report recorded money flows and protect live reads with t
   assert.match(databaseJs, /CREATE UNIQUE INDEX IF NOT EXISTS idx_withdrawals_payout_tx_hash/);
   assert.match(serverJs, /payout_tx_hash = CASE WHEN \? = 'PAID' THEN \?/);
   assert.match(appJs, /payout_tx_hash: payoutTxHash/);
+});
+
+test('admin shortcuts cover every tool and route into the correct panel', () => {
+  const menuStart = appHtml.indexOf('<nav class="admin-tools-menu"');
+  const menuEnd = appHtml.indexOf('</nav>', menuStart);
+  const menu = appHtml.slice(menuStart, menuEnd);
+  const destinations = [...menu.matchAll(/data-admin-destination="([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(destinations.length >= 20);
+  assert.ok(menu.includes('<details class="admin-menu-group">'));
+  assert.match(menu, /admin-menu-badge-inbox/);
+  assert.match(menu, /admin-menu-badge-reviews/);
+  assert.match(menu, /admin-menu-badge-applications/);
+  assert.match(menu, /admin-menu-badge-promo-requests/);
+  [
+    'admin-staff-role-assignments',
+    'admin-custom-role-list',
+    'admin-review-list',
+    'admin-bd-crm-pipeline',
+    'admin-bd-staff-list',
+    'admin-bd-creators-list',
+    'admin-staff-ip-alerts',
+    'admin-bd-promo-requests',
+    'admin-bd-conversation-list',
+    'admin-bd-notes-list',
+    'admin-creator-applications',
+    'admin-promo-code-list'
+  ].forEach(destination => assert.ok(destinations.includes(destination), `${destination} must have a shortcut`));
+  destinations.filter(destination => destination !== 'staffActivityView').forEach(destination => {
+    assert.match(appHtml, new RegExp(`id="${destination}"`), `${destination} must resolve to an admin panel or task`);
+  });
+  assert.match(appJs, /function switchAdminDestination\(destinationId\)/);
+  assert.match(appJs, /function setAdminMenuBadge\(id, count\)/);
 });
 
 test('account withdrawals deduct and unlock on approval, then record payment separately', () => {

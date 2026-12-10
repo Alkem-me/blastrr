@@ -361,17 +361,22 @@ test('dashboard groups account destinations and uses a shared transaction table'
 
 test('all section tablists share accessible purple active and focus styling', () => {
   const tablists = appHtml.match(/class="[^"]*\bapp-section-tabs\b[^"]*" role="tablist"/g) || [];
-  assert.equal(tablists.length, 4);
-  for (const viewId of ['accountsView', 'profileView', 'supportStaffView', 'adminView']) {
+  assert.equal(tablists.length, 3);
+  for (const viewId of ['accountsView', 'profileView', 'supportStaffView']) {
     const viewStart = appHtml.indexOf(`<section id="${viewId}"`);
     const viewEnd = appHtml.indexOf('</section>', viewStart);
     assert.ok(viewStart >= 0 && viewEnd > viewStart, `${viewId} should exist`);
     assert.match(appHtml.slice(viewStart, viewEnd), /app-section-tabs/);
   }
+  const adminStart = appHtml.indexOf('<section id="adminView"');
+  const adminEnd = appHtml.indexOf('<div class="market-price-ticker"', adminStart);
+  assert.match(appHtml.slice(adminStart, adminEnd), /class="admin-tools-menu"/);
+  assert.doesNotMatch(appHtml.slice(adminStart, adminEnd), /app-section-tabs/);
   assert.match(appCss, /\.view-panel \.app-section-tabs > button\[role="tab"\]\[aria-selected="true"\]/);
   assert.match(appCss, /\.view-panel \.app-section-tabs > button\[role="tab"\]\.active/);
   assert.match(appCss, /\.view-panel \.app-section-tabs > button\[role="tab"\]:focus-visible/);
-  assert.match(appCss, /\.admin-console \.admin-section-tab\.active/);
+  assert.match(appCss, /\.admin-menu-link\.active/);
+  assert.match(appCss, /\.admin-menu-link:hover, \.admin-menu-link:focus-visible/);
   assert.doesNotMatch(appCss, /#profileView \.dashboard-section-tabs > button/);
   assert.match(appCss, /button:not\(\.nav-tab\):not\(\.admin-section-tab\):not\(\.account-main-tab\):focus-visible/);
 });

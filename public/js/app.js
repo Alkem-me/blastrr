@@ -579,6 +579,7 @@ let connectedWallet = null;
             updatePayoutOptions('referral');
             document.getElementById('wallet-login-type')?.addEventListener('change', updateWalletConnectionControls);
             document.getElementById('wallet-add-type')?.addEventListener('change', updateWalletConnectionControls);
+            document.querySelector('.admin-tools-menu')?.addEventListener('click', handleAdminMenuClick);
             document.getElementById('account-payout-network')?.addEventListener('change', () => updatePayoutOptions('account'));
             document.getElementById('account-payout-network')?.addEventListener('change', updateWithdrawalPayoutSummary);
             document.getElementById('account-payout-asset')?.addEventListener('change', updateWithdrawalPayoutSummary);
@@ -3248,9 +3249,12 @@ let connectedWallet = null;
                 loadAdminTickets();
                 loadAdminReviews();
                 loadAdminStaffRoles();
+                loadAdminCreatorApplications();
                 if (document.getElementById('admin-creators-panel')?.hidden === false) {
-                    loadAdminCreatorApplications();
                     loadAdminPromoManagement();
+                    loadAdminBusinessDevelopment();
+                } else {
+                    loadAdminBusinessDevelopmentPromoRequests();
                 }
                 if (document.getElementById('admin-battlepass-panel')?.hidden === false) loadAdminBattlePass();
                 if (document.getElementById('admin-maintenance-panel')?.hidden === false) loadAdminMaintenanceSettings();
@@ -3305,23 +3309,28 @@ let connectedWallet = null;
             if (message) message.textContent = maintenanceMessage || 'This service is temporarily unavailable while we make updates.';
         }
 
-        function switchAdminSection(panelId) {
+        function switchAdminSection(panelId, destinationId = panelId) {
             const sections = [
-                ['admin-operations-panel', 'admin-operations-tab'],
-                ['admin-support-inbox-panel', 'admin-support-tab'],
-                ['admin-creators-panel', 'admin-creators-tab'],
-                ['admin-battlepass-panel', 'admin-battlepass-tab'],
-                ['admin-maintenance-panel', 'admin-maintenance-tab']
+                'admin-operations-panel',
+                'admin-support-inbox-panel',
+                'admin-creators-panel',
+                'admin-battlepass-panel',
+                'admin-maintenance-panel'
             ];
-            if (!sections.some(([id]) => id === panelId)) return;
-            sections.forEach(([id, tabId]) => {
+            if (!sections.includes(panelId)) return;
+            sections.forEach(id => {
                 const selected = id === panelId;
                 const panel = document.getElementById(id);
-                const tab = document.getElementById(tabId);
                 if (panel) panel.hidden = !selected;
-                tab?.classList.toggle('active', selected);
-                tab?.setAttribute('aria-selected', String(selected));
             });
+            document.querySelectorAll('[data-admin-destination]').forEach(button => {
+                const selected = button.dataset.adminDestination === destinationId;
+                button.classList.toggle('active', selected);
+                if (selected) button.setAttribute('aria-current', 'page');
+                else button.removeAttribute('aria-current');
+            });
+            document.querySelector(`[data-admin-destination="${destinationId}"]`)
+                ?.closest('details')?.setAttribute('open', '');
             if (panelId === 'admin-creators-panel') {
                 loadAdminCreatorApplications();
                 loadAdminPromoManagement();
@@ -3330,6 +3339,67 @@ let connectedWallet = null;
             if (panelId === 'admin-support-inbox-panel') loadAdminTickets();
             if (panelId === 'admin-battlepass-panel') loadAdminBattlePass();
             if (panelId === 'admin-maintenance-panel') loadAdminMaintenanceSettings();
+        }
+
+        function switchAdminDestination(destinationId) {
+            const target = document.getElementById(destinationId);
+            if (!target) return;
+            if (destinationId === 'staffActivityView') {
+                switchView(destinationId);
+                return;
+            }
+            const panel = target.classList.contains('admin-section-panel')
+                ? target
+                : target.closest('.admin-section-panel');
+            if (!panel) return;
+            switchAdminSection(panel.id, destinationId);
+            if (target !== panel) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+                document.getElementById('adminView')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+
+        function handleAdminMenuClick(event) {
+            const button = event.target.closest('[data-admin-destination]');
+            if (!button) return;
+            button.closest('details')?.setAttribute('open', '');
+            switchAdminDestination(button.dataset.adminDestination);
+        }
+
+        const adminMenuBadgeCounts = {};
+
+        function setAdminMenuBadge(id, count) {
+            const value = Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0;
+            adminMenuBadgeCounts[id] = value;
+            const badge = document.getElementById(id);
+            if (badge) {
+                badge.textContent = value > 99 ? '99+' : String(value);
+                badge.hidden = value === 0;
+                badge.setAttribute('aria-hidden', 'true');
+                const owner = badge.closest('button, summary');
+                const label = owner?.querySelector('strong')?.textContent.trim() ||
+                    owner?.firstChild?.textContent?.trim() || 'Admin menu';
+                if (owner && value > 0) owner.setAttribute('aria-label', `${label}, ${value} item${value === 1 ? '' : 's'} need attention`);
+                else owner?.removeAttribute('aria-label');
+            }
+            const groups = {
+                'admin-menu-badge-money': ['admin-menu-badge-payouts', 'admin-menu-badge-hedging'],
+                'admin-menu-badge-support': ['admin-menu-badge-inbox', 'admin-menu-badge-reviews'],
+                'admin-menu-badge-growth': ['admin-menu-badge-applications', 'admin-menu-badge-promo-requests']
+            };
+            for (const [groupId, childIds] of Object.entries(groups)) {
+                const groupCount = childIds.reduce((total, childId) => total + (adminMenuBadgeCounts[childId] || 0), 0);
+                const groupBadge = document.getElementById(groupId);
+                if (!groupBadge) continue;
+                groupBadge.textContent = groupCount > 99 ? '99+' : String(groupCount);
+                groupBadge.hidden = groupCount === 0;
+                groupBadge.setAttribute('aria-hidden', 'true');
+                const summary = groupBadge.closest('summary');
+                const label = summary?.firstChild?.textContent?.trim() || 'Admin group';
+                if (summary && groupCount > 0) summary.setAttribute('aria-label', `${label}, ${groupCount} item${groupCount === 1 ? '' : 's'} need attention`);
+                else summary?.removeAttribute('aria-label');
+            }
         }
 
         function setSupportStaffWorkspace(enabled) {
@@ -8368,6 +8438,11 @@ let connectedWallet = null;
                 setText('admin-approved-out-count', `${Number(metrics.approved_withdrawals || 0).toLocaleString()} approved payouts awaiting payment`);
                 setText('admin-open-tickets', Number(metrics.pending_tickets || 0).toLocaleString());
                 setText('admin-pending-reviews', Number(metrics.pending_reviews || 0).toLocaleString());
+                setAdminMenuBadge(
+                    'admin-menu-badge-payouts',
+                    Number(metrics.pending_withdrawals || 0) + Number(metrics.approved_withdrawals || 0)
+                );
+                setAdminMenuBadge('admin-menu-badge-reviews', Number(metrics.pending_reviews || 0));
                 const salesCaveat = document.getElementById('admin-sales-caveat');
                 if (salesCaveat) {
                     salesCaveat.hidden = !unpricedPurchases;
@@ -9484,6 +9559,7 @@ let connectedWallet = null;
                 const data = await readAdminApiResponse(response, '/api/admin/hedging-alerts');
                 if (!response.ok) throw new Error(data.error || 'Unable to load hedging alerts.');
                 const alerts = data.alerts || [];
+                setAdminMenuBadge('admin-menu-badge-hedging', alerts.length);
                 if (!alerts.length) {
                     container.innerHTML = '<p class="account-chart-empty">No active hedging alerts.</p>';
                     return;
@@ -10000,11 +10076,7 @@ let connectedWallet = null;
                 button.classList.toggle('active', selected);
                 button.setAttribute('aria-pressed', String(selected));
             });
-            const badge = document.getElementById('admin-support-tab-badge');
-            if (badge) {
-                badge.textContent = String(unreadCount);
-                badge.hidden = unreadCount === 0;
-            }
+            setAdminMenuBadge('admin-menu-badge-inbox', unreadCount);
 
             const tickets = adminTickets.filter(ticket => {
                 if (adminTicketFilter === 'CLOSED') return ticket.status === 'CLOSED';
@@ -10239,6 +10311,10 @@ let connectedWallet = null;
                 });
                 const data = await readAdminApiResponse(response, '/api/admin/creator-applications/list');
                 if (!response.ok) throw new Error(data.error || 'Unable to load creator applications.');
+                setAdminMenuBadge(
+                    'admin-menu-badge-applications',
+                    (data.applications || []).filter(application => application.status === 'PENDING').length
+                );
                 if (!data.applications?.length) {
                     container.innerHTML = '<p class="account-chart-empty">No creator applications have been submitted.</p>';
                     return;
@@ -10654,6 +10730,10 @@ let connectedWallet = null;
                 const response = await walletFetch('/api/admin/business-development/promo-requests');
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to load promo requests.');
+                setAdminMenuBadge(
+                    'admin-menu-badge-promo-requests',
+                    (data.requests || []).filter(request => request.status === 'PENDING').length
+                );
                 container.innerHTML = data.requests?.length ? data.requests.map(request => {
                     let codes = [];
                     try { codes = JSON.parse(request.issued_codes_json || '[]'); } catch (error) { console.error(error); }
