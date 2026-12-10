@@ -580,6 +580,7 @@ let connectedWallet = null;
                 if (tab) switchAccountsSection(tab.dataset.accountsSectionTab);
             });
             document.getElementById('refresh-account-withdrawals')?.addEventListener('click', loadAccountWithdrawalHistory);
+            document.getElementById('request-cash-balance-withdrawal')?.addEventListener('click', requestCashBalanceWithdrawal);
             document.getElementById('refresh-account-purchases')?.addEventListener('click', loadAccountPurchaseHistory);
             document.getElementById('download-account-purchase-statement')?.addEventListener('click', downloadAccountPurchaseStatement);
             document.getElementById('download-account-withdrawal-statement')?.addEventListener('click', downloadAccountWithdrawalStatement);
@@ -4911,6 +4912,7 @@ let connectedWallet = null;
             if (!levels) return;
             levels.innerHTML = '<p class="account-chart-empty">Loading BlastrrPass settings...</p>';
             try {
+                await loadAdminDemoAccountSettings();
                 const authorization = await signedTradeAuthorization();
                 const response = await fetch('/api/admin/battlepass/load', {
                     method: 'POST',
@@ -4927,6 +4929,60 @@ let connectedWallet = null;
             } catch (error) {
                 console.error(error);
                 levels.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function loadAdminDemoAccountSettings() {
+            const enabled = document.getElementById('admin-demo-accounts-enabled');
+            if (!enabled) return;
+            const feedback = document.getElementById('admin-demo-accounts-feedback');
+            try {
+                const response = await walletFetch('/api/admin/demo-accounts/settings');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load demo-account settings.');
+                enabled.checked = Boolean(data.settings.enabled);
+                enabled.disabled = false;
+                document.getElementById('admin-demo-accounts-expiry').value = data.settings.expiry_days;
+                document.getElementById('admin-demo-accounts-balance').value = data.settings.initial_balance;
+                if (feedback) feedback.textContent = '';
+            } catch (error) {
+                console.error(error);
+                if (feedback) feedback.textContent = error.message || 'Unable to load demo-account settings.';
+            }
+        }
+
+        async function saveAdminDemoAccountSettings(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const button = form.querySelector('button[type="submit"]');
+            const feedback = document.getElementById('admin-demo-accounts-feedback');
+            if (button) button.disabled = true;
+            if (feedback) feedback.textContent = '';
+            try {
+                const response = await walletFetch('/api/admin/demo-accounts/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        enabled: document.getElementById('admin-demo-accounts-enabled').checked,
+                        expiry_days: Number(document.getElementById('admin-demo-accounts-expiry').value),
+                        initial_balance: Number(document.getElementById('admin-demo-accounts-balance').value)
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to save demo-account settings.');
+                if (feedback) {
+                    feedback.textContent = data.settings.enabled
+                        ? `Settings saved. ${Number(data.issued || 0)} demo account${Number(data.issued) === 1 ? '' : 's'} issued to existing profiles.`
+                        : 'Demo accounts are disabled and existing demo accounts were deleted.';
+                }
+                if (connectedWallet) {
+                    await loadUserAccounts(connectedWallet, true);
+                }
+            } catch (error) {
+                console.error(error);
+                if (feedback) feedback.textContent = error.message || 'Unable to save demo-account settings.';
+            } finally {
+                if (button) button.disabled = false;
             }
         }
 
@@ -5509,6 +5565,7 @@ let connectedWallet = null;
                                 </span>
                                 <div class="leaderboard-identity">
                                     <strong>@${escapeHTML(row.username)}</strong>
+                                    ${row.x_handle ? `<a class="leaderboard-x-handle" href="https://x.com/${encodeURIComponent(row.x_handle)}" target="_blank" rel="noopener noreferrer">@${escapeHTML(row.x_handle)}</a>` : ''}
                                     ${isUser ? '<small class="leaderboard-you">Your profile</small>' : ''}
                                 </div>
                             </div>
@@ -6380,6 +6437,12 @@ let connectedWallet = null;
             const purchaseFeedback = document.getElementById('account-purchases-feedback');
             if (withdrawalFeedback) withdrawalFeedback.textContent = '';
             if (purchaseFeedback) purchaseFeedback.textContent = '';
+            const cashBalance = document.getElementById('user-cash-balance');
+            const cashHistory = document.getElementById('cash-balance-history');
+            const cashFeedback = document.getElementById('cash-balance-feedback');
+            if (cashBalance) cashBalance.textContent = '$0.00 USD';
+            if (cashHistory) cashHistory.innerHTML = '<p class="workspace-empty-state">Connect wallet to view cash balance history.</p>';
+            if (cashFeedback) cashFeedback.textContent = '';
             withdrawalAvailability = [];
             selectedWithdrawalAccountId = null;
         }
@@ -6405,7 +6468,10 @@ let connectedWallet = null;
             document.querySelectorAll('#accountsView [id^="accounts-panel-"]').forEach(panel => {
                 panel.hidden = panel.id !== `accounts-panel-${section}`;
             });
-            if (section === 'withdrawals') loadAccountWithdrawalHistory();
+            if (section === 'withdrawals') {
+                loadAccountWithdrawalHistory();
+                loadUserCashBalance();
+            }
             if (section === 'payments') loadAccountPurchaseHistory();
         }
 
@@ -6452,6 +6518,81 @@ let connectedWallet = null;
         function renderAccountFinanceTable(headers, rows) {
             const headerCells = headers.map(header => `<th scope="col">${escapeHTML(header)}</th>`).join('');
             return `<div class="table-responsive"><table class="account-finance-table"><thead><tr>${headerCells}</tr></thead><tbody>${rows}</tbody></table></div>`;
+        }
+
+        async function loadUserCashBalance() {
+            const balanceElement = document.getElementById('user-cash-balance');
+            const historyElement = document.getElementById('cash-balance-history');
+            if (!balanceElement || !historyElement) return;
+            if (!connectedWallet) {
+                balanceElement.textContent = '$0.00 USD';
+                historyElement.innerHTML = '<p class="workspace-empty-state">Connect wallet to view cash balance history.</p>';
+                return;
+            }
+            try {
+                const response = await walletFetch('/api/user/cash-balance');
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to load your cash balance.');
+                balanceElement.textContent = `${formatAccountCurrency(data.balance_usd)} USD`;
+                const entries = data.entries || [];
+                historyElement.innerHTML = entries.length
+                    ? renderAccountFinanceTable(
+                        ['Date', 'Entry', 'Change', 'Balance'],
+                        entries.map(entry => `<tr>
+                            <td>${escapeHTML(formatAccountHistoryDate(entry.created_at))}</td>
+                            <td>${escapeHTML(entry.description || entry.entry_type)}${entry.reference_id ? `<small>${escapeHTML(entry.reference_id)}</small>` : ''}</td>
+                            <td>${Number(entry.delta_usd) >= 0 ? '+' : ''}${escapeHTML(formatAccountCurrency(entry.delta_usd))}</td>
+                            <td>${escapeHTML(formatAccountCurrency(entry.balance_after_usd))}</td>
+                        </tr>`).join('')
+                    )
+                    : '<p class="workspace-empty-state">No cash balance activity yet.</p>';
+            } catch (error) {
+                console.error('Cash balance load error:', error);
+                historyElement.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function requestCashBalanceWithdrawal() {
+            const feedback = document.getElementById('cash-balance-feedback');
+            const amount = Math.round(Number(document.getElementById('cash-balance-withdrawal-amount')?.value) * 100) / 100;
+            if (feedback) feedback.textContent = '';
+            if (!connectedWallet) { if (feedback) feedback.textContent = 'Connect your wallet first.'; return; }
+            if (!Number.isFinite(amount) || amount <= 0) { if (feedback) feedback.textContent = 'Enter a positive amount in USD.'; return; }
+            const userAmount = Math.round(amount * 0.9 * 100) / 100;
+            const adminShare = Math.round((amount - userAmount) * 100) / 100;
+            let payout;
+            try {
+                payout = getSelectedPayoutOptions('account');
+            } catch (error) {
+                if (feedback) feedback.textContent = error.message;
+                return;
+            }
+            if (!confirm(`Withdraw $${amount.toFixed(2)} gross? You receive $${userAmount.toFixed(2)} and the admin share is $${adminShare.toFixed(2)} (10%). Network: ${getPayoutNetworkLabel(payout.payout_chain_id)} · ${payout.payout_asset}.`)) return;
+            const button = document.getElementById('request-cash-balance-withdrawal');
+            if (button) button.disabled = true;
+            try {
+                const authorization = await signedTradeAuthorization();
+                const response = await walletFetch('/api/withdrawals/cash-balance/request', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ...authorization,
+                        wallet_address: connectedWallet,
+                        amount,
+                        ...payout
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) throw new Error(data.error || 'Unable to submit the cash withdrawal.');
+                if (feedback) feedback.textContent = data.message;
+                document.getElementById('cash-balance-withdrawal-amount').value = '';
+                await Promise.all([loadUserCashBalance(), loadAccountWithdrawalHistory()]);
+            } catch (error) {
+                console.error('Cash balance withdrawal error:', error);
+                if (feedback) feedback.textContent = error.message || 'Unable to submit the cash withdrawal.';
+            } finally {
+                if (button) button.disabled = false;
+            }
         }
 
         async function loadAccountWithdrawalHistory() {
@@ -7335,10 +7476,16 @@ let connectedWallet = null;
                 const trades = details.trades;
                 accountProgressMetrics.set(String(acc.id), m);
                 const isMllAccount = isPermanentlyLockedCopyAccount(acc);
-                if (!isActivePortfolioAccount(acc) && !(showPermanentlyLockedPortfolioAccounts && isMllAccount)) {
+                if (!isActivePortfolioAccount(acc) && !(showPermanentlyLockedPortfolioAccounts && isMllAccount) &&
+                    acc.account_type !== 'DEMO') {
                     document.getElementById(`acc-card-${acc.id}`)?.remove();
                     continue;
                 }
+                const isDemo = acc.account_type === 'DEMO';
+                const demoExpired = isDemo && Number(acc.expires_at) <= Date.now();
+                const expiryText = isDemo
+                    ? `Expires ${new Date(Number(acc.expires_at)).toLocaleString()}`
+                    : '';
 
                 let cardElem = document.getElementById(`acc-card-${acc.id}`);
                 if (!cardElem) {
@@ -7352,20 +7499,21 @@ let connectedWallet = null;
                                 <div class="account-expanded-content">
                                     <div class="account-card-header">
                                         <div>
-                                            <span class="account-plan-name">${acc.plan_name}</span>
+                                            <span class="account-plan-name">${escapeHTML(acc.plan_name)}</span>
                                             <code class="account-id">${acc.id}</code>
+                                            ${isDemo ? `<small class="support-ticket-meta" data-demo-expiry>Rule-free demo · ${escapeHTML(expiryText)}</small>` : ''}
                                         </div>
                                         <div class="account-card-actions">
-                                            <button id="withdraw-btn-${acc.id}" class="btn-wallet" onclick="requestWithdrawal('${acc.id}')">Request Withdrawal</button>
-                                            <button class="btn-wallet" onclick="selectAccountAndTrade('${acc.id}')">Select in Terminal</button>
+                                            ${isDemo ? `<button class="btn-wallet" type="button" data-demo-reset="${escapeHTML(acc.id)}" ${demoExpired ? 'disabled' : ''}>Reset balance</button>` : `<button id="withdraw-btn-${acc.id}" class="btn-wallet" onclick="requestWithdrawal('${acc.id}')">Request Withdrawal</button>`}
+                                            <button class="btn-wallet" onclick="selectAccountAndTrade('${acc.id}')" ${demoExpired ? 'disabled' : ''}>Select in Terminal</button>
                                         </div>
                                     </div>
                                     <div id="account-performance-${acc.id}" class="account-performance-header">
-                                        <div id="profit-target-${acc.id}" class="account-profit-target">
+                                        ${isDemo ? '<div class="account-profit-target"><span>Trading rules</span><strong>None</strong><small>Resetting the balance does not extend the expiry date.</small></div>' : `<div id="profit-target-${acc.id}" class="account-profit-target">
                                             <span>Profit target</span>
                                             <strong>${Number(m.profitTargetPercent || 0).toFixed(1)}%</strong>
                                             <small>Target: $${acc.profit_target.toLocaleString()}</small>
-                                        </div>
+                                        </div>`}
                                         ${renderAccountProgressStats(m)}
                                     </div>
                                     <div class="account-preview-grid">
@@ -7451,6 +7599,17 @@ let connectedWallet = null;
                 const statusElement = cardElem.querySelector(`#status-val-${CSS.escape(acc.id)}`);
                 statusElement.innerText = statusLabel;
                 statusElement.style.color = acc.lock_reason || acc.admin_frozen || m.withdrawalPending ? '#ef4444' : '#34d399';
+                const resetDemoButton = cardElem.querySelector('[data-demo-reset]');
+                if (resetDemoButton) {
+                    resetDemoButton.disabled = demoExpired || Number(acc.admin_frozen) === 1;
+                    resetDemoButton.title = demoExpired ? 'Expired demo accounts cannot be reset.' : 'Resetting does not extend the expiry date.';
+                }
+                const demoExpiryLabel = cardElem.querySelector('[data-demo-expiry]');
+                if (demoExpiryLabel && isDemo) {
+                    demoExpiryLabel.textContent = `Rule-free demo · ${expiryText}${demoExpired ? ' · Expired' : ''}`;
+                }
+                const terminalButton = cardElem.querySelector('.account-card-actions button:last-child');
+                if (terminalButton && isDemo) terminalButton.disabled = demoExpired;
                 const withdrawButton = cardElem.querySelector(`#withdraw-btn-${CSS.escape(acc.id)}`);
                 if (withdrawButton) {
                     withdrawButton.disabled = m.withdrawalPending || Boolean(acc.admin_frozen) || m.withdrawableAmount <= 0;
@@ -7512,11 +7671,34 @@ let connectedWallet = null;
             if (!card || card.dataset.calendarBound === 'true') return;
             card.dataset.calendarBound = 'true';
             card.addEventListener('click', event => {
+                const resetButton = event.target.closest('[data-demo-reset]');
+                if (resetButton) {
+                    resetDemoAccount(resetButton.dataset.demoReset, resetButton);
+                    return;
+                }
                 const monthButton = event.target.closest('[data-calendar-step]');
                 if (monthButton) {
                     const accountId = card.id.slice('acc-card-'.length);
                     changeAccountCalendarMonth(accountId, Number(monthButton.dataset.calendarStep));
                     return;
+                }
+
+                async function resetDemoAccount(accountId, button) {
+                    if (!confirm('Reset this demo balance to its starting amount? Open positions and pending orders will be closed, and the original expiry date will not change.')) return;
+                    button.disabled = true;
+                    try {
+                        const response = await walletFetch('/api/accounts/demo/reset', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ account_id: accountId })
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Unable to reset the demo account.');
+                        await loadUserAccounts(connectedWallet, true);
+                    } catch (error) {
+                        alert(error.message || 'Unable to reset the demo account.');
+                        button.disabled = false;
+                    }
                 }
                 const dayButton = event.target.closest('[data-calendar-day]');
                 if (dayButton) {
@@ -8970,14 +9152,14 @@ let connectedWallet = null;
                     let actionsHtml = '<span style="color: #9ca3af;">Processed</span>';
                     if (w.status === 'PENDING') {
                         actionsHtml = `
-                            <button class="btn-wallet" style="padding: 4px 10px; font-size: 11px; background: #059669;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="${w.type === 'ACCOUNT' ? 'APPROVE' : 'PAID'}" data-withdrawal-type="${escapeHTML(w.type)}">${w.type === 'ACCOUNT' ? 'Approve payout' : 'Mark paid'}</button>
+                            <button class="btn-wallet" style="padding: 4px 10px; font-size: 11px; background: #059669;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="${w.type === 'COMMISSION' ? 'PAID' : 'APPROVE'}" data-withdrawal-type="${escapeHTML(w.type)}">${w.type === 'COMMISSION' ? 'Mark paid' : 'Approve payout'}</button>
                             <button class="btn-sell" style="padding: 4px 10px; font-size: 11px;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="REJECT" data-withdrawal-type="${escapeHTML(w.type)}">Reject</button>
                             ${w.type === 'ACCOUNT' ? `<button class="btn-sell" style="padding: 4px 10px; font-size: 11px;" data-admin-account-id="${escapeHTML(w.account_id)}" data-admin-account-action="FREEZE">Freeze account</button>` : ''}
                         `;
-                    } else if (w.status === 'APPROVED' && w.type === 'ACCOUNT') {
+                    } else if (w.status === 'APPROVED' && w.type !== 'COMMISSION') {
                         actionsHtml = `
-                            <button class="btn-wallet" style="padding: 4px 10px; font-size: 11px; background: #059669;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="PAID" data-withdrawal-type="ACCOUNT">Add tx &amp; mark paid</button>
-                            <button class="btn-sell" style="padding: 4px 10px; font-size: 11px;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="REJECT" data-withdrawal-type="ACCOUNT">Reject &amp; return funds</button>
+                            <button class="btn-wallet" style="padding: 4px 10px; font-size: 11px; background: #059669;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="PAID" data-withdrawal-type="${escapeHTML(w.type)}">Add tx &amp; mark paid</button>
+                            <button class="btn-sell" style="padding: 4px 10px; font-size: 11px;" data-withdrawal-id="${escapeHTML(w.id)}" data-withdrawal-action="REJECT" data-withdrawal-type="${escapeHTML(w.type)}">Reject &amp; return funds</button>
                         `;
                     }
                     const accountDetails = w.type === 'ACCOUNT'
@@ -8985,14 +9167,14 @@ let connectedWallet = null;
                         : `<strong>${escapeHTML(w.plan_name)}</strong>`;
                     const investigationHtml = renderWithdrawalInvestigation(w);
                     const payoutLabel = `${escapeHTML(w.payout_asset || 'USDT')} on ${escapeHTML(getPayoutNetworkLabel(w.payout_chain_id))}`;
-                    const amountDetails = w.type === 'ACCOUNT'
+                    const amountDetails = w.type !== 'COMMISSION'
                         ? `<strong>$${Number(w.amount).toFixed(2)} gross</strong><br>User: $${Number(w.user_amount).toFixed(2)}<br>Admin: $${Number(w.admin_share).toFixed(2)}<br>Payout: ${payoutLabel}`
                         : `<strong>$${Number(w.amount).toFixed(2)}</strong><br>Payout: ${payoutLabel}`;
 
                     tbody.innerHTML += `
                         <tr>
                             <td><code>${escapeHTML(w.id)}</code></td>
-                            <td><span style="color: ${w.type === 'COMMISSION' ? '#c084fc' : '#60a5fa'}; font-weight: bold;">${w.type === 'COMMISSION' ? 'Referral' : 'Trading performance'}</span></td>
+                            <td><span style="color: ${w.type === 'COMMISSION' ? '#c084fc' : '#60a5fa'}; font-weight: bold;">${w.type === 'COMMISSION' ? 'Referral' : w.type === 'CASH_BALANCE' ? 'Cash balance' : 'Trading performance'}</span></td>
                             <td>${w.username ? `<strong>@${escapeHTML(w.username)}</strong><br>` : ''}<code style="color: #c084fc;" title="${escapeHTML(w.wallet_address)}">${escapeHTML(String(w.wallet_address || '').substring(0,6))}...${escapeHTML(String(w.wallet_address || '').slice(-4))}</code></td>
                             <td>${accountDetails}${investigationHtml}</td>
                             <td>${amountDetails}</td>
@@ -9142,6 +9324,7 @@ let connectedWallet = null;
                             <span>${Number(user.account_count)} account${Number(user.account_count) === 1 ? '' : 's'}</span>
                         </div>
                         <div class="admin-account-stats">
+                            <span>Withdrawable cash balance: <strong>${escapeHTML(formatAccountCurrency(user.cash_balance_usd))} USD</strong></span>
                             <span>User access: <strong>${Number(user.admin_suspended) === 1 ? 'SUSPENDED' : 'ACTIVE'}</strong></span>
                             ${Number(user.admin_suspended) === 1 ? `<span class="admin-account-flag">Suspension reason: ${escapeHTML(user.admin_suspend_reason || 'No reason recorded')}</span>` : ''}
                             ${user.security_locked_at ? `<span class="admin-account-flag">IP session-limit lock · ${escapeHTML(user.security_lock_ip || 'IP unavailable')} · ${escapeHTML(new Date(Number(user.security_locked_at)).toLocaleString())}</span>` : ''}
@@ -9153,6 +9336,19 @@ let connectedWallet = null;
                             </button>
                             ${user.security_locked_at ? `<button class="btn-wallet" data-admin-user-action="CLEAR_IP_SOFT_LOCK" data-admin-user-wallet="${escapeHTML(user.wallet_address)}">Clear IP security lock</button>` : ''}
                         </div>
+                        <form class="admin-cash-balance-form" data-admin-cash-wallet="${escapeHTML(user.wallet_address)}">
+                            <label>Balance adjustment
+                                <select name="operation"><option value="CREDIT">Credit</option><option value="DEBIT">Debit</option></select>
+                            </label>
+                            <label>Amount (USD)
+                                <input name="amount" type="number" min="0.01" step="0.01" required>
+                            </label>
+                            <label>Reason
+                                <input name="reason" type="text" minlength="3" maxlength="200" required>
+                            </label>
+                            <button class="btn-wallet" type="submit">Sign and adjust balance</button>
+                            <p class="support-feedback" data-admin-cash-feedback role="status" aria-live="polite"></p>
+                        </form>
                         <details data-admin-user-wallet="${escapeHTML(user.wallet_address)}">
                             <summary>Show accounts, login security, and financial transactions</summary>
                             <div class="admin-user-accounts">
@@ -9174,9 +9370,73 @@ let connectedWallet = null;
                     const userButton = event.target.closest('[data-admin-user-action]');
                     if (userButton) adminUserAction(userButton.dataset.adminUserWallet, userButton.dataset.adminUserAction);
                 };
+                container.onsubmit = event => {
+                    const form = event.target.closest('.admin-cash-balance-form');
+                    if (!form) return;
+                    event.preventDefault();
+                    adjustAdminCashBalance(form);
+                };
             } catch (err) {
                 console.error(err);
                 container.innerHTML = `<p class="account-chart-empty">${escapeHTML(err.message)}</p>`;
+            }
+        }
+
+        async function adjustAdminCashBalance(form) {
+            const feedback = form.querySelector('[data-admin-cash-feedback]');
+            const button = form.querySelector('button[type="submit"]');
+            const operation = form.elements.namedItem('operation')?.value;
+            const amount = Number(form.elements.namedItem('amount')?.value);
+            const reason = form.elements.namedItem('reason')?.value.trim();
+            const targetWallet = form.dataset.adminCashWallet;
+            if (!['CREDIT', 'DEBIT'].includes(operation) || !Number.isFinite(amount) ||
+                amount <= 0 || Math.round(amount * 100) / 100 !== amount || reason.length < 3 || reason.length > 200) {
+                if (feedback) feedback.textContent = 'Enter a positive amount in cents and a reason of 3–200 characters.';
+                return;
+            }
+            if (!connectedWallet) { if (feedback) feedback.textContent = 'Connect the administrator wallet first.'; return; }
+            if (button) button.disabled = true;
+            if (feedback) feedback.textContent = 'Requesting an adjustment-specific wallet signature…';
+            const owner = getConnectedWalletOwnerKey();
+            try {
+                const challengeResponse = await walletFetch('/api/admin/users/balance/challenge', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target_wallet: targetWallet, operation, amount, reason })
+                });
+                const challengeData = await challengeResponse.json();
+                if (!challengeResponse.ok) throw new Error(challengeData.error || 'Unable to request balance authorization.');
+                if (getConnectedWalletOwnerKey() !== owner) throw new Error('The active administrator wallet changed.');
+                let signature;
+                if (connectedWalletType === 'SOLANA') {
+                    const provider = getSolanaWalletProvider(connectedSolanaProviderName);
+                    if (!provider?.signMessage) throw new Error('The active Solana wallet does not support message signing.');
+                    const result = await provider.signMessage(new TextEncoder().encode(challengeData.challenge), 'utf8');
+                    signature = btoa(String.fromCharCode(...(result?.signature || result)));
+                } else {
+                    const provider = getProvider();
+                    if (!provider) throw new Error('Connect the EVM administrator wallet first.');
+                    const encodedMessage = `0x${Array.from(new TextEncoder().encode(challengeData.challenge), byte => byte.toString(16).padStart(2, '0')).join('')}`;
+                    signature = await provider.request({
+                        method: 'personal_sign',
+                        params: [encodedMessage, connectedWallet]
+                    });
+                }
+                if (getConnectedWalletOwnerKey() !== owner) throw new Error('The active administrator wallet changed.');
+                const response = await walletFetch('/api/admin/users/balance/adjust', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ challenge_id: challengeData.challenge_id, signature })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Unable to adjust the user cash balance.');
+                if (feedback) feedback.textContent = `Balance updated to ${formatAccountCurrency(data.balance_usd)} USD.`;
+                await loadAdminUserSearch(adminUserSearchQuery);
+            } catch (error) {
+                console.error('Admin cash balance adjustment error:', error);
+                if (feedback) feedback.textContent = error.message || 'Unable to adjust the user cash balance.';
+            } finally {
+                if (button) button.disabled = false;
             }
         }
 
@@ -9222,13 +9482,15 @@ let connectedWallet = null;
                             ? 'Purchase'
                             : transaction.transaction_type === 'ACCOUNT_WITHDRAWAL'
                                 ? 'Trading withdrawal'
-                                : 'Referral withdrawal';
+                                : transaction.transaction_type === 'CASH_BALANCE_LEDGER'
+                                    ? 'Cash balance activity'
+                                    : 'Referral withdrawal';
                         const amountLabel = transaction.asset === 'FREE'
                             ? formatAdminStablecoin(0, 'USD') + ' · free'
                             : transaction.amount == null
                                 ? 'Amount not recorded'
                                 : formatAdminStablecoin(transaction.amount, transaction.asset || 'USDT');
-                        const withdrawalDetails = transaction.transaction_type !== 'PURCHASE'
+                        const withdrawalDetails = ['ACCOUNT_WITHDRAWAL', 'REFERRAL_WITHDRAWAL'].includes(transaction.transaction_type)
                             ? `<small>Gross ${escapeHTML(formatAdminStablecoin(transaction.gross_amount, transaction.asset || 'USDT'))}${transaction.admin_share != null ? ` · Admin share ${escapeHTML(formatAdminStablecoin(transaction.admin_share, transaction.asset || 'USDT'))}` : ''}</small>`
                             : '';
                         const explorerUrl = getTransactionExplorerUrl(transaction.chain_id, transaction.tx_hash);
@@ -10387,12 +10649,16 @@ let connectedWallet = null;
                 : '';
             if (action === 'PAID' && !payoutTxHash) return;
             const confirmation = action === 'APPROVE'
-                ? 'Approve this payout? The gross amount will be deducted from the account and trading will be unlocked. You can record the payout transaction later.'
+                ? type === 'CASH_BALANCE'
+                    ? 'Approve this cash-balance payout? The reserved gross amount will be paid as 90% to the user and 10% admin share. You can record the payout transaction later.'
+                    : 'Approve this payout? The gross amount will be deducted from the account and trading will be unlocked. You can record the payout transaction later.'
                 : action === 'PAID'
                     ? `Confirm this payout was sent with transaction ID ${payoutTxHash}?`
                     : type === 'ACCOUNT'
                         ? 'Reject this withdrawal? Any previously deducted account funds will be returned.'
-                        : 'Reject this referral payout request?';
+                        : type === 'CASH_BALANCE'
+                            ? 'Reject this cash-balance withdrawal? The full gross amount will be returned to the user balance.'
+                            : 'Reject this referral payout request?';
             if (!confirm(confirmation)) return;
             try {
                 const authorization = await signedTradeAuthorization();
@@ -11043,6 +11309,7 @@ let connectedWallet = null;
                         </div>
                         <p class="purchase-plan-total">Checkout total <strong id="plan-total-${Number(plan.id)}">${initialTotal}</strong></p>
                         <button id="plan-buy-${Number(plan.id)}" class="btn-wallet purchase-plan-buy" ${planEligible ? '' : 'disabled'} onclick="buyPlan(${Number(plan.id)}, ${displayPrice})">${planEligible ? `Buy 1 account · ${initialTotal}` : 'Certificate is for another account type'}</button>
+                        <button class="battlepass-secondary-button purchase-plan-buy" ${planEligible ? '' : 'disabled'} onclick="buyPlanWithCashBalance(${Number(plan.id)}, ${displayPrice})">Buy with cash balance</button>
                     </article>
                 `;
             });
@@ -11130,10 +11397,12 @@ let connectedWallet = null;
                     if (editBtn) editBtn.style.display = 'inline-block';
 
                     const dUser = document.getElementById('disp-username');
+                    const dXHandle = document.getElementById('disp-x-handle');
                     const dCode = document.getElementById('disp-code');
                     const dLink = document.getElementById('disp-link');
                     const dReferralPct = document.getElementById('disp-referral-pct');
                     if (dUser) dUser.innerText = data.user.username;
+                    if (dXHandle) dXHandle.innerText = data.user.x_handle ? `@${data.user.x_handle}` : 'Not set';
                     if (dCode) dCode.innerText = data.user.discount_code;
                     if (dLink) dLink.value = `https://blastrr.com/?ref=${data.user.discount_code}`;
                     if (dReferralPct) dReferralPct.innerText = `${Number(data.user.effective_referral_pct ?? data.user.referral_pct ?? 2)}%`;
@@ -11142,8 +11411,10 @@ let connectedWallet = null;
 
                     const pUser = document.getElementById('prof-username');
                     const pCode = document.getElementById('prof-code');
+                    const pXHandle = document.getElementById('prof-x-handle');
                     if (pUser) pUser.value = data.user.username;
                     if (pCode) pCode.value = data.user.discount_code;
+                    if (pXHandle) pXHandle.value = data.user.x_handle ? `@${data.user.x_handle}` : '';
 
                     const refCount = document.getElementById('stat-ref-count');
                     const refEarn = document.getElementById('stat-ref-earnings');
@@ -11516,17 +11787,21 @@ let connectedWallet = null;
                 const username = data.username || 'Blastrr Trader';
                 const certificates = Array.isArray(data.certificates) ? data.certificates : [];
                 if (!certificates.length) {
-                    list.innerHTML = '<p class="workspace-empty-state">No approved withdrawals yet. Your certificate will appear here after a withdrawal is marked paid.</p>';
+                    list.innerHTML = '<p class="workspace-empty-state">No approved withdrawals yet. Your certificate will appear here as soon as a withdrawal is approved.</p>';
                     return;
                 }
                 list.innerHTML = certificates.map(certificate => {
-                    const paidDate = certificate.paid_at || certificate.created_at;
-                    const parsedDate = new Date(`${String(paidDate || '').replace(' ', 'T')}Z`);
+                    const issuedDate = certificate.issued_at || certificate.created_at;
+                    const parsedDate = new Date(`${String(issuedDate || '').replace(' ', 'T')}Z`);
                     const dateText = Number.isNaN(parsedDate.getTime()) ? 'Date unavailable' : parsedDate.toLocaleDateString();
-                    return `<article class="withdrawal-certificate-card" data-certificate-id="${escapeHTML(certificate.id)}" data-certificate-amount="${Number(certificate.amount || 0)}" data-certificate-date="${escapeHTML(dateText)}" data-certificate-username="${escapeHTML(username)}">
-                        <div><strong>Performance bonus</strong><span>Paid ${escapeHTML(dateText)}</span></div>
-                        <strong class="withdrawal-certificate-amount">$${Number(certificate.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT</strong>
-                        <canvas class="withdrawal-certificate-preview" width="480" height="300" role="img" aria-label="Performance bonus certificate for ${escapeHTML(username)}"></canvas>
+                    const certificateType = certificate.certificate_type || 'Withdrawal';
+                    const certificateStatus = certificate.status === 'APPROVED' ? 'APPROVED' : 'PAID';
+                    const statusLabel = certificate.status === 'APPROVED' ? 'Approved · payment pending' : 'Paid';
+                    const asset = certificate.payout_asset || 'USDT';
+                    return `<article class="withdrawal-certificate-card" data-certificate-id="${escapeHTML(certificate.id)}" data-certificate-amount="${Number(certificate.amount || 0)}" data-certificate-date="${escapeHTML(dateText)}" data-certificate-username="${escapeHTML(username)}" data-certificate-type="${escapeHTML(certificateType)}" data-certificate-status="${certificateStatus}" data-certificate-asset="${escapeHTML(asset)}">
+                        <div><strong>${escapeHTML(certificateType)}</strong><span>${statusLabel} · ${escapeHTML(dateText)}</span></div>
+                        <strong class="withdrawal-certificate-amount">$${Number(certificate.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${escapeHTML(asset)}</strong>
+                        <canvas class="withdrawal-certificate-preview" width="480" height="300" role="img" aria-label="${escapeHTML(certificateType)} certificate for ${escapeHTML(username)}"></canvas>
                         <div class="withdrawal-certificate-actions">
                             <button class="battlepass-secondary-button" type="button" data-share-withdrawal-certificate>Share on X</button>
                             <button class="battlepass-secondary-button" type="button" data-withdrawal-certificate>Download JPG</button>
@@ -11539,7 +11814,10 @@ let connectedWallet = null;
                         id: card.dataset.certificateId,
                         amount: Number(card.dataset.certificateAmount),
                         date: card.dataset.certificateDate,
-                        username: card.dataset.certificateUsername
+                        username: card.dataset.certificateUsername,
+                        type: card.dataset.certificateType,
+                        status: card.dataset.certificateStatus,
+                        asset: card.dataset.certificateAsset
                     });
                 }));
             } catch (error) {
@@ -11629,7 +11907,7 @@ let connectedWallet = null;
             context.fillStyle = '#7ccbb4';
             context.font = '700 17px Inter, Arial, sans-serif';
             context.letterSpacing = '6px';
-            context.fillText('PERFORMANCE BONUS', 800, 292);
+            context.fillText(String(certificate.type || 'WITHDRAWAL').toUpperCase(), 800, 292);
             context.letterSpacing = '0px';
             context.fillStyle = '#f7f8fa';
             context.font = '700 62px Inter, Arial, sans-serif';
@@ -11658,18 +11936,19 @@ let connectedWallet = null;
             context.fillStyle = '#9bdfc9';
             let amountFontSize = 78;
             context.font = `700 ${amountFontSize}px Inter, Arial, sans-serif`;
-            while (context.measureText(`${amount} USDT`).width > 820 && amountFontSize > 48) {
+            const amountWithAsset = `${amount} ${certificate.asset || 'USDT'}`;
+            while (context.measureText(amountWithAsset).width > 820 && amountFontSize > 48) {
                 amountFontSize -= 2;
                 context.font = `700 ${amountFontSize}px Inter, Arial, sans-serif`;
             }
-            context.fillText(`${amount} USDT`, 800, 686);
+            context.fillText(amountWithAsset, 800, 686);
 
             context.fillStyle = '#b5c0ca';
             context.font = '500 20px Inter, Arial, sans-serif';
-            context.fillText('Approved performance bonus', 800, 805);
+            context.fillText(certificate.status === 'APPROVED' ? 'Approved withdrawal · payment pending' : 'Paid withdrawal', 800, 805);
             context.fillStyle = '#8795a1';
             context.font = '400 17px Inter, Arial, sans-serif';
-            context.fillText(`PAID ${certificate.date}`, 800, 846);
+            context.fillText(`${certificate.status === 'APPROVED' ? 'APPROVED' : 'PAID'} ${certificate.date}`, 800, 846);
 
             context.beginPath();
             context.arc(1408, 820, 58, 0, Math.PI * 2);
@@ -11685,7 +11964,7 @@ let connectedWallet = null;
             context.fillStyle = '#9bdfc9';
             context.font = '700 13px Inter, Arial, sans-serif';
             context.letterSpacing = '1px';
-            context.fillText('PAID', 1408, 825);
+            context.fillText(certificate.status === 'APPROVED' ? 'APPROVED' : 'PAID', 1408, 825);
             context.letterSpacing = '0px';
 
             context.textAlign = 'left';
@@ -11707,7 +11986,7 @@ let connectedWallet = null;
             actionButton.disabled = true;
             let shareWindow;
             if (shareButton) {
-                const text = 'My performance bonus certificate from @Blastrr. #Blastrr';
+                const text = 'My withdrawal certificate from @Blastrr. #Blastrr';
                 shareWindow = window.open(`https://x.com/intent/post?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
             }
             if (feedback) feedback.textContent = shareButton ? 'Preparing your certificate and X post…' : 'Preparing JPG…';
@@ -11719,14 +11998,17 @@ let connectedWallet = null;
                     id: card.dataset.certificateId,
                     amount: Number(card.dataset.certificateAmount),
                     date: card.dataset.certificateDate,
-                    username: card.dataset.certificateUsername
+                    username: card.dataset.certificateUsername,
+                    type: card.dataset.certificateType,
+                    status: card.dataset.certificateStatus,
+                    asset: card.dataset.certificateAsset
                 });
                 const imageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.94));
                 if (!imageBlob) throw new Error('Your browser could not encode the certificate as a JPG.');
                 const imageUrl = URL.createObjectURL(imageBlob);
                 const link = document.createElement('a');
                 link.href = imageUrl;
-                link.download = `blastrr-performance-bonus-certificate-${card.dataset.certificateId}.jpg`;
+                link.download = `blastrr-withdrawal-certificate-${card.dataset.certificateId}.jpg`;
                 link.click();
                 setTimeout(() => URL.revokeObjectURL(imageUrl), 1000);
                 if (feedback) {
@@ -11806,6 +12088,7 @@ let connectedWallet = null;
             if (!connectedWallet) { alert("Connect wallet first!"); return; }
             const username = document.getElementById('prof-username')?.value.trim();
             const discount_code = document.getElementById('prof-code')?.value.trim();
+            const x_handle = document.getElementById('prof-x-handle')?.value.trim() || '';
 
             if (!username || !discount_code) {
                 alert("Please provide both a username and a promo code.");
@@ -11817,7 +12100,7 @@ let connectedWallet = null;
             const res = await fetch('/api/user/profile', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...authorization, username, discount_code, bd_invite_code: bdInviteCode })
+                body: JSON.stringify({ ...authorization, username, discount_code, x_handle, bd_invite_code: bdInviteCode })
             });
             const data = await res.json();
 
@@ -11853,6 +12136,56 @@ let connectedWallet = null;
             }
             if (!await requestPurchaseDisclaimer() || getConnectedWalletOwnerKey() !== owner) return;
             await completePlanPurchase(planId, amount, quantity);
+        }
+
+        async function buyPlanWithCashBalance(planId, priceUsdt) {
+            if (!connectedWallet) { alert('Connect wallet first.'); return; }
+            const quantity = Number(document.getElementById(`plan-quantity-${planId}`)?.value || 1);
+            const quantityLimit = activePromoDetails?.type === 'PACK_DISCOUNT' ? 1 : 10;
+            if (!Number.isInteger(quantity) || quantity < 1 || quantity > quantityLimit) {
+                alert(`Choose a quantity from 1 to ${quantityLimit} account${quantityLimit === 1 ? '' : 's'}.`);
+                return;
+            }
+            if (activePromoDetails?.type === 'PACK_DISCOUNT' &&
+                activePromoDetails.eligible_plan_id != null &&
+                Number(activePromoDetails.eligible_plan_id) !== Number(planId)) {
+                alert('This discount certificate can only be used for its eligible account type.');
+                return;
+            }
+            const amount = Math.round(Number(priceUsdt) * quantity * 100) / 100;
+            if (!Number.isFinite(amount) || amount < 0) { alert('Invalid plan price.'); return; }
+            const owner = getConnectedWalletOwnerKey();
+            if (!dashboardAuthenticated || !walletSessionToken ||
+                walletSessionOwner !== owner || walletSessionExpiresAt <= Date.now()) {
+                lockDashboard('Your wallet session expired. Sign in again before purchasing.');
+                return;
+            }
+            if (!await requestPurchaseDisclaimer() || getConnectedWalletOwnerKey() !== owner) return;
+            if (!confirm(`Buy ${quantity} account${quantity === 1 ? '' : 's'} for $${amount.toFixed(2)} from your withdrawable cash balance?`)) return;
+            try {
+                const response = await walletFetch('/api/accounts/purchase', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        wallet_address: connectedWallet,
+                        plan_id: Number(planId),
+                        quantity,
+                        promo_code: activePromoCode,
+                        payment_method: 'BALANCE',
+                        disclaimer_version: DISCLAIMER_VERSION,
+                        terms_accepted: true,
+                        simulated_funds_acknowledged: true
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok || !data.success) throw new Error(data.error || 'Unable to purchase with cash balance.');
+                alert(data.message || 'Account purchased with cash balance.');
+                await Promise.all([loadUserAccounts(connectedWallet), loadUserCashBalance()]);
+                switchView('tradeView');
+            } catch (error) {
+                console.error('Cash balance purchase error:', error);
+                alert(error.message || 'Unable to purchase with cash balance.');
+            }
         }
 
         async function completePlanPurchase(planId, amount, quantity = 1) {
@@ -12318,6 +12651,7 @@ let connectedWallet = null;
                 standard_discount_pct: Number(document.getElementById('admin-standard-discount').value)
             }, event.currentTarget.querySelector('button[type="submit"]'));
         });
+        document.getElementById('admin-demo-accounts-form')?.addEventListener('submit', saveAdminDemoAccountSettings);
         document.getElementById('admin-battlepass-task-form')?.addEventListener('submit', async event => {
             event.preventDefault();
             const form = event.currentTarget;

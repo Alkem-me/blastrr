@@ -96,6 +96,7 @@ function advanceRiskBaselines(account, plan, today) {
 }
 
 function getRiskBreach(account, plan, now = Date.now()) {
+  if (account?.account_type === 'DEMO') return null;
   const riskBalance = getRiskBalance(account);
   const dailyLossLimit = account.daily_starting_balance * (plan.daily_loss_pct / 100);
   const mllFloor = getMllFloor(account, plan);

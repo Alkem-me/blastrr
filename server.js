@@ -28,6 +28,7 @@ const {
   getTradeMargin
 } = require('./riskRules');
 const { getProtectedPayoutBalance, getAvailableGrossWithdrawal, splitWithdrawal } = require('./payoutRules');
+const { normalizeCashAmount } = require('./cashBalance');
 const {
   calculateCryptoMargin,
   calculateFifoNettingSettlement,
@@ -43,6 +44,14 @@ const { MarketDataService } = require('./marketDataService');
 const { createMarketDataProviders } = require('./marketDataProviders');
 const { selectWeightedReward, validatePackRewardPool } = require('./battlePassRewards');
 const { completeBattlePassPackOpening } = require('./battlePassPackCompletion');
+const {
+  DEMO_ACCOUNT_TYPE,
+  DEMO_ACCOUNT_DEFAULT_BALANCE,
+  DEMO_ACCOUNT_DEFAULT_EXPIRY_DAYS,
+  getDemoExpiryTimestamp,
+  isDemoAccountExpired,
+  normalizeXHandle
+} = require('./demoAccounts');
 const {
   SESSION_LIMIT_PER_IP,
   SESSION_IDLE_TIMEOUT_MS,
@@ -400,9 +409,97 @@ function seedPlans() {
   });
 }
 
+function ensureDemoAccount(walletAddress, callback) {
+  db.get('SELECT enabled, expiry_days, initial_balance FROM demo_account_settings WHERE id = 1', [], (settingsErr, settings) => {
+    if (settingsErr) return callback(settingsErr);
+    if (!settings || Number(settings.enabled) !== 1) return callback(null, false);
+    db.get(
+      `SELECT 1 FROM users
+       WHERE LOWER(wallet_address) = LOWER(?) AND username IS NOT NULL AND discount_code IS NOT NULL`,
+      [walletAddress],
+      (profileErr, profile) => {
+        if (profileErr) return callback(profileErr);
+        if (!profile) return callback(null, false);
+        db.get(
+          `SELECT 1 FROM accounts WHERE LOWER(wallet_address) = LOWER(?) AND account_type = 'DEMO'`,
+          [walletAddress],
+          (existingErr, existing) => {
+            if (existingErr) return callback(existingErr);
+            if (existing) return callback(null, false);
+            const balance = Number(settings.initial_balance);
+            const expiryDays = Number(settings.expiry_days);
+            let expiresAt;
+            try {
+              expiresAt = getDemoExpiryTimestamp(Date.now(), expiryDays);
+            } catch (validationErr) {
+              return callback(validationErr);
+            }
+            const accountId = `demo_${crypto.randomBytes(12).toString('hex')}`;
+            db.run(
+              `INSERT INTO accounts
+               (id, wallet_address, plan_id, account_type, expires_at, initial_balance,
+                current_balance, current_equity, high_water_mark, daily_starting_balance, risk_day, status)
+               VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')`,
+              [
+                accountId, walletAddress, DEMO_ACCOUNT_TYPE, expiresAt,
+                balance, balance, balance, balance, balance, new Date().toISOString().slice(0, 10)
+              ],
+              function(insertErr) {
+                if (insertErr?.code === 'SQLITE_CONSTRAINT') return callback(null, false);
+                callback(insertErr, !insertErr);
+              }
+            );
+          }
+        );
+      }
+    );
+  });
+}
+
+function deleteAllDemoAccounts(callback) {
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return callback(beginErr);
+      const demoIds = `SELECT id FROM accounts WHERE account_type = 'DEMO'`;
+      const demoTrades = `SELECT id FROM trades WHERE account_id IN (${demoIds})`;
+      const statements = [
+        `DELETE FROM support_ticket_messages WHERE ticket_id IN
+         (SELECT id FROM support_tickets WHERE account_id IN (${demoIds}))`,
+        `DELETE FROM support_ticket_admin_reads WHERE ticket_id IN
+         (SELECT id FROM support_tickets WHERE account_id IN (${demoIds}))`,
+        `DELETE FROM support_tickets WHERE account_id IN (${demoIds})`,
+        `DELETE FROM review_moderation_actions WHERE account_id IN (${demoIds})`,
+        `DELETE FROM user_reviews WHERE account_id IN (${demoIds})`,
+        `DELETE FROM account_trade_journals WHERE account_id IN (${demoIds})`,
+        `DELETE FROM daily_account_summaries WHERE account_id IN (${demoIds})`,
+        `DELETE FROM trade_copy_links WHERE leader_trade_id IN (${demoTrades}) OR follower_trade_id IN (${demoTrades})`,
+        `DELETE FROM trade_copy_leader_trades WHERE leader_trade_id IN (${demoTrades})`,
+        `DELETE FROM trade_copy_actions WHERE follower_account_id IN (${demoIds}) OR leader_trade_id IN (${demoTrades}) OR follower_trade_id IN (${demoTrades})`,
+        `DELETE FROM trade_copy_group_members WHERE account_id IN (${demoIds})`,
+        `DELETE FROM hedging_alert_accounts WHERE account_id IN (${demoIds}) OR trade_id IN (${demoTrades})`,
+        `DELETE FROM withdrawals WHERE account_id IN (${demoIds})`,
+        `DELETE FROM trades WHERE account_id IN (${demoIds})`,
+        `DELETE FROM accounts WHERE account_type = 'DEMO'`
+      ];
+      const rollback = error => db.run('ROLLBACK', () => callback(error));
+      const runNext = index => {
+        if (index >= statements.length) {
+          return db.run('COMMIT', commitErr => commitErr ? rollback(commitErr) : callback(null));
+        }
+        db.run(statements[index], err => err ? rollback(err) : runNext(index + 1));
+      };
+      db.run(
+        'UPDATE demo_account_settings SET enabled = 0, updated_at = CURRENT_TIMESTAMP WHERE id = 1',
+        settingsErr => settingsErr ? rollback(settingsErr) : runNext(0)
+      );
+    });
+  });
+}
+
 setTimeout(seedPlans, 1000);
 
 const tradeChallenges = new Map();
+const adminBalanceChallenges = new Map();
 const WALLET_SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
 const LOGIN_IP_RETENTION_DAYS = 180;
 setTimeout(cleanupExpiredLoginIpEvents, 5000);
@@ -670,6 +767,10 @@ function normalizeWalletAddress(wallet, walletType = getWalletType(wallet)) {
   if (walletType === 'EVM' && ethers.isAddress(wallet)) return wallet.toLowerCase();
   if (walletType === 'SOLANA' && decodeBase58(wallet)?.length === 32) return wallet;
   return null;
+}
+
+function walletSqlPredicate(column, walletType) {
+  return walletType === 'SOLANA' ? `${column} = ?` : `LOWER(${column}) = LOWER(?)`;
 }
 
 function verifyTradeSignature(wallet, walletType, message, signature) {
@@ -1904,7 +2005,8 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
       const rollback = error => db.run('ROLLBACK', () => callback(error));
       db.get(
         `SELECT t.*, a.wallet_address, a.current_balance, a.status AS account_status,
-         a.admin_frozen,
+         a.admin_frozen, a.account_type, a.expires_at,
+         EXISTS(SELECT 1 FROM demo_account_settings WHERE id = 1 AND enabled = 1) AS demo_enabled,
          COALESCE((SELECT SUM(w.amount) FROM withdrawals w
            WHERE w.account_id = a.id AND w.status = 'PENDING'), 0) AS pending_withdrawal_amount,
          COALESCE((SELECT u.admin_suspended FROM users u
@@ -1956,6 +2058,10 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
 
           const market = getTradeMarket(trade.symbol);
           if (!market || market.enabled === false) return cancel('market is unavailable');
+          if (trade.account_type === DEMO_ACCOUNT_TYPE &&
+              (Number(trade.demo_enabled) !== 1 || isDemoAccountExpired(trade))) {
+            return cancel('the demo account has expired or the feature is disabled');
+          }
           if (!isLimitOrderTriggered(trade.side, trade.trigger_price, marketPrice)) {
             return db.run('COMMIT', callback);
           }
@@ -2021,10 +2127,13 @@ function settlePendingLimitOrder(tradeId, marketPrice, quoteToUsdRate, callback)
           db.run(
             `UPDATE accounts SET current_balance = current_balance - ?
              WHERE id = ? AND current_balance >= ? AND status = 'ACTIVE' AND admin_frozen = 0
+               AND (account_type != 'DEMO' OR (expires_at > ? AND EXISTS (
+                 SELECT 1 FROM demo_account_settings WHERE id = 1 AND enabled = 1
+               )))
                AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE account_id = ? AND status = 'PENDING')
                AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(u.wallet_address) = LOWER(accounts.wallet_address)
                                AND COALESCE(u.admin_suspended, 0) = 1)`,
-            [marginDelta, trade.account_id, Math.max(0, marginDelta), trade.account_id],
+            [marginDelta, trade.account_id, Math.max(0, marginDelta), Date.now(), trade.account_id],
             function(balanceErr) {
               if (balanceErr) return rollback(balanceErr);
               if (this.changes !== 1) return cancel('the account cannot cover the required margin at the fill price');
@@ -5884,7 +5993,7 @@ app.get('/api/leaderboard', (req, res) => {
 
   if (mode === 'DAILY') {
     query = `
-      SELECT u.username, u.discount_code, u.wallet_address, b.profile_image_url, COALESCE(b.xp, 0) AS battlepass_xp,
+      SELECT u.username, u.discount_code, u.x_handle, u.wallet_address, b.profile_image_url, COALESCE(b.xp, 0) AS battlepass_xp,
         COALESCE((SELECT d.title FROM battlepass_level_titles t JOIN battlepass_level_definitions d ON d.level = t.level WHERE LOWER(t.wallet_address) = LOWER(u.wallet_address) ORDER BY t.level DESC LIMIT 1), '') AS battlepass_title,
         SUM(t.pnl) as metric_value
       FROM users u
@@ -5904,7 +6013,7 @@ app.get('/api/leaderboard', (req, res) => {
     `;
   } else if (mode === 'MONTHLY') {
     query = `
-      SELECT u.username, u.discount_code, u.wallet_address, b.profile_image_url, COALESCE(b.xp, 0) AS battlepass_xp,
+      SELECT u.username, u.discount_code, u.x_handle, u.wallet_address, b.profile_image_url, COALESCE(b.xp, 0) AS battlepass_xp,
         COALESCE((SELECT d.title FROM battlepass_level_titles t JOIN battlepass_level_definitions d ON d.level = t.level WHERE LOWER(t.wallet_address) = LOWER(u.wallet_address) ORDER BY t.level DESC LIMIT 1), '') AS battlepass_title,
         SUM(t.pnl) as metric_value
       FROM users u
@@ -5924,7 +6033,7 @@ app.get('/api/leaderboard', (req, res) => {
     `;
   } else if (mode === 'PAYOUTS') {
     query = `
-      SELECT u.username, u.discount_code, u.wallet_address, b.profile_image_url, COALESCE(b.xp, 0) AS battlepass_xp,
+      SELECT u.username, u.discount_code, u.x_handle, u.wallet_address, b.profile_image_url, COALESCE(b.xp, 0) AS battlepass_xp,
         COALESCE((SELECT d.title FROM battlepass_level_titles t JOIN battlepass_level_definitions d ON d.level = t.level WHERE LOWER(t.wallet_address) = LOWER(u.wallet_address) ORDER BY t.level DESC LIMIT 1), '') AS battlepass_title,
         SUM(w.amount) as metric_value
       FROM users u
@@ -6093,22 +6202,52 @@ app.get('/api/user/profile', requireWalletSession, (req, res) => {
   );
 });
 
+app.get('/api/user/cash-balance', requireWalletSession, (req, res) => {
+  db.get(
+    `SELECT cash_balance_cents FROM users WHERE ${walletSqlPredicate('wallet_address', req.walletType)}`,
+    [req.walletAddress],
+    (balanceErr, balanceRow) => {
+      if (balanceErr) return res.status(500).json({ error: 'Unable to load your cash balance.' });
+      db.all(
+        `SELECT entry_type, delta_cents / 100.0 AS delta_usd,
+                balance_after_cents / 100.0 AS balance_after_usd, reference_id, description, created_at
+         FROM user_cash_balance_ledger
+         WHERE ${walletSqlPredicate('wallet_address', req.walletType)}
+         ORDER BY created_at DESC LIMIT 20`,
+        [req.walletAddress],
+        (ledgerErr, entries) => {
+          if (ledgerErr) return res.status(500).json({ error: 'Unable to load your cash balance history.' });
+          res.json({
+            balance_usd: Number(balanceRow?.cash_balance_cents || 0) / 100,
+            entries: entries || []
+          });
+        }
+      );
+    }
+  );
+});
+
 app.get('/api/user/withdrawal-certificates', requireWalletSession, (req, res) => {
   db.all(
-    `SELECT id, COALESCE(user_amount, ROUND(amount * 0.9, 2)) AS amount,
-            paid_at, created_at
+    `SELECT id,
+            CASE WHEN type = 'CASH_BALANCE' THEN 'Cash balance withdrawal' ELSE 'Performance bonus' END AS certificate_type,
+            COALESCE(user_amount, ROUND(amount * 0.9, 2)) AS amount,
+            COALESCE(payout_asset, 'USDT') AS payout_asset,
+            COALESCE(approved_at, paid_at, created_at) AS issued_at, status
      FROM withdrawals
-     WHERE LOWER(wallet_address) = LOWER(?) AND status = 'PAID'
+     WHERE ${walletSqlPredicate('wallet_address', req.walletType)} AND status IN ('APPROVED', 'PAID')
      UNION ALL
-     SELECT id, amount, paid_at, created_at
+     SELECT id, 'Referral commission' AS certificate_type, amount,
+            COALESCE(payout_asset, 'USDT') AS payout_asset,
+            COALESCE(paid_at, created_at) AS issued_at, status
      FROM referral_withdrawals
-     WHERE LOWER(wallet_address) = LOWER(?) AND status = 'PAID'
-     ORDER BY paid_at DESC, created_at DESC`,
+     WHERE ${walletSqlPredicate('wallet_address', req.walletType)} AND status = 'PAID'
+     ORDER BY issued_at DESC`,
     [req.walletAddress, req.walletAddress],
     (err, certificates) => {
       if (err) return res.status(500).json({ error: 'Unable to load your withdrawal certificates.' });
       db.get(
-        'SELECT username FROM users WHERE LOWER(wallet_address) = LOWER(?)',
+        `SELECT username FROM users WHERE ${walletSqlPredicate('wallet_address', req.walletType)}`,
         [req.walletAddress],
         (userErr, user) => {
           if (userErr) return res.status(500).json({ error: 'Unable to load your certificate profile.' });
@@ -6128,6 +6267,15 @@ app.get('/api/user/withdrawal-certificates', requireWalletSession, (req, res) =>
 app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res) => {
   const { username, discount_code } = req.body;
   const wallet = req.walletAddress;
+  const xHandleWasProvided = Object.prototype.hasOwnProperty.call(req.body || {}, 'x_handle');
+  let xHandle = null;
+  if (xHandleWasProvided) {
+    try {
+      xHandle = normalizeXHandle(req.body.x_handle);
+    } catch (handleErr) {
+      return res.status(400).json({ error: handleErr.message });
+    }
+  }
   const bdInviteCode = typeof req.body?.bd_invite_code === 'string'
     ? req.body.bd_invite_code.trim().toUpperCase()
     : '';
@@ -6148,28 +6296,52 @@ app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res
         error: inviteStatus === 500 ? 'Unable to verify the creator invitation code.' : inviteErr.message
       });
     }
+
     db.get(
-      `SELECT * FROM users WHERE (LOWER(username) = ? OR UPPER(discount_code) = ?) AND LOWER(wallet_address) != LOWER(?)`,
-      [cleanUsername, cleanCode, wallet],
+      `SELECT * FROM users
+       WHERE (LOWER(username) = ? OR UPPER(discount_code) = ?${xHandle ? ' OR LOWER(x_handle) = ?' : ''})
+         AND LOWER(wallet_address) != LOWER(?)`,
+      xHandle ? [cleanUsername, cleanCode, xHandle, wallet] : [cleanUsername, cleanCode, wallet],
       (err, existing) => {
         if (err) return res.status(500).json({ error: err.message });
         if (existing) {
-          if (existing.username.toLowerCase() === cleanUsername) {
+          if (typeof existing.username === 'string' && existing.username.toLowerCase() === cleanUsername) {
             return res.status(400).json({ error: "Username is already taken by another user." });
           }
-          return res.status(400).json({ error: "Promo Code is already taken by another user." });
+          if (typeof existing.discount_code === 'string' && existing.discount_code.toUpperCase() === cleanCode) {
+            return res.status(400).json({ error: "Promo Code is already taken by another user." });
+          }
+          return res.status(400).json({ error: "X handle is already reserved by another user." });
         }
 
         db.run(
-          `INSERT INTO users (wallet_address, username, discount_code)
-           VALUES (?, ?, ?)
+          `INSERT INTO users (wallet_address, username, discount_code, x_handle)
+           VALUES (?, ?, ?, ?)
            ON CONFLICT(wallet_address) DO UPDATE SET
            username = excluded.username,
-           discount_code = excluded.discount_code`,
-          [wallet, cleanUsername, cleanCode],
+           discount_code = excluded.discount_code,
+           x_handle = CASE WHEN ? = 1 THEN excluded.x_handle ELSE users.x_handle END`,
+          [wallet, cleanUsername, cleanCode, xHandle, xHandleWasProvided ? 1 : 0],
           err2 => {
-            if (err2) return res.status(400).json({ error: "Failed to update profile." });
-            if (!officerWallet) return res.json({ success: true, message: "Profile updated successfully." });
+            if (err2) return res.status(err2.code === 'SQLITE_CONSTRAINT' ? 400 : 500).json({
+              error: err2.code === 'SQLITE_CONSTRAINT' && xHandle
+                ? 'X handle is already reserved by another user.'
+                : 'Failed to update profile.'
+            });
+            const finishProfileUpdate = () => ensureDemoAccount(wallet, (demoErr, demoAccountIssued) => {
+              if (demoErr) {
+                console.error('Profile saved but demo-account issuance failed:', demoErr.message);
+                return res.status(500).json({ error: 'Profile saved, but the demo account could not be issued. Contact support.' });
+              }
+              res.json({
+                success: true,
+                message: demoAccountIssued
+                  ? 'Profile updated successfully. Your standard demo account is ready; its expiry date is shown in My Accounts.'
+                  : 'Profile updated successfully.',
+                demo_account_issued: Boolean(demoAccountIssued)
+              });
+            });
+            if (!officerWallet) return finishProfileUpdate();
             assignBusinessDevelopmentCreatorFromInvite(wallet, officerWallet, (assignmentErr, assignmentStatus) => {
               if (assignmentErr) {
                 return res.status(assignmentStatus || 500).json({
@@ -6178,7 +6350,7 @@ app.post('/api/user/profile', sensitiveLimiter, requireTradeSignature, (req, res
                     : 'Profile saved, but the Business Development invitation could not be recorded.'
                 });
               }
-              res.json({ success: true, message: "Profile updated and Business Development contact assigned." });
+              finishProfileUpdate();
             });
           }
         );
@@ -7894,6 +8066,99 @@ app.post('/api/admin/battlepass/settings/get', sensitiveLimiter, requireTradeSig
   });
 });
 
+app.get('/api/admin/demo-accounts/settings', requireWalletSession, requireAdminSession, (req, res) => {
+  db.get(
+    `SELECT enabled, expiry_days, initial_balance, updated_at
+     FROM demo_account_settings WHERE id = 1`,
+    [],
+    (err, settings) => {
+      if (err) return res.status(500).json({ error: 'Unable to load demo-account settings.' });
+      if (!settings) return res.status(500).json({ error: 'Demo-account settings are not initialized.' });
+      res.json({
+        settings: {
+          ...settings,
+          enabled: Number(settings.enabled) === 1,
+          expiry_days: Number(settings.expiry_days),
+          initial_balance: Number(settings.initial_balance)
+        }
+      });
+    }
+  );
+});
+
+app.post('/api/admin/demo-accounts/settings', sensitiveLimiter, requireWalletSession, requireAdminSession, (req, res) => {
+  const { enabled } = req.body || {};
+  const expiryDays = Number(req.body?.expiry_days);
+  const initialBalance = Math.round(Number(req.body?.initial_balance) * 100) / 100;
+  if (typeof enabled !== 'boolean' || !Number.isInteger(expiryDays) || expiryDays < 1 || expiryDays > 365 ||
+      !Number.isFinite(initialBalance) || initialBalance < 1 || initialBalance > 100000000) {
+    return res.status(400).json({ error: 'Set demo accounts on or off, an expiry from 1 to 365 days, and a balance from $1 to $100,000,000.' });
+  }
+  if (!enabled) {
+    return deleteAllDemoAccounts(err => {
+      if (err) {
+        console.error('Unable to disable and delete demo accounts:', err.message);
+        return res.status(500).json({ error: 'Unable to disable and delete demo accounts.' });
+      }
+      db.run(
+        `UPDATE demo_account_settings SET expiry_days = ?, initial_balance = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = 1`,
+        [expiryDays, initialBalance],
+        function(updateErr) {
+          if (updateErr) return res.status(500).json({ error: 'Demo accounts were deleted but settings could not be saved.' });
+          res.json({ success: true, settings: { enabled: false, expiry_days: expiryDays, initial_balance: initialBalance }, deleted: true });
+        }
+      );
+    });
+  }
+
+  db.run(
+    `UPDATE demo_account_settings SET enabled = 1, expiry_days = ?, initial_balance = ?,
+     updated_at = CURRENT_TIMESTAMP WHERE id = 1`,
+    [expiryDays, initialBalance],
+    updateErr => {
+      if (updateErr) return res.status(500).json({ error: 'Unable to save demo-account settings.' });
+      db.run(
+        `UPDATE accounts
+         SET expires_at = MIN(expires_at, (CAST(strftime('%s', created_at) AS INTEGER) + ? * 86400) * 1000)
+         WHERE account_type = 'DEMO' AND expires_at IS NOT NULL`,
+        [expiryDays],
+        expiryErr => {
+          if (expiryErr) return res.status(500).json({ error: 'Settings were saved, but existing demo expiry dates could not be updated.' });
+          db.all(
+            `SELECT wallet_address FROM users
+             WHERE username IS NOT NULL AND discount_code IS NOT NULL
+             ORDER BY created_at, wallet_address`,
+            [],
+            (usersErr, users) => {
+              if (usersErr) return res.status(500).json({ error: 'Settings were saved, but existing profiles could not be loaded.' });
+              let issued = 0;
+              const issueNext = index => {
+                if (index >= users.length) {
+                  return res.json({
+                    success: true,
+                    settings: { enabled: true, expiry_days: expiryDays, initial_balance: initialBalance },
+                    issued
+                  });
+                }
+                ensureDemoAccount(users[index].wallet_address, (issueErr, created) => {
+                  if (issueErr) {
+                    console.error('Unable to issue a demo account after enabling the feature:', issueErr.message);
+                    return res.status(500).json({ error: 'Demo accounts are enabled, but issuing accounts to existing profiles did not complete.' });
+                  }
+                  if (created) issued += 1;
+                  issueNext(index + 1);
+                });
+              };
+              issueNext(0);
+            }
+          );
+        }
+      );
+    }
+  );
+});
+
 app.post('/api/admin/battlepass/levels/list', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
   db.all(
     `SELECT l.level, l.xp_required, d.title FROM battlepass_levels l
@@ -8255,16 +8520,80 @@ app.get('/api/accounts', requireWalletSession, (req, res) => {
   }
 
   db.all(
-    `SELECT a.*, p.name as plan_name, p.profit_target, p.max_drawdown_pct, p.daily_loss_pct, p.simulated_capital 
+    `SELECT a.*, CASE WHEN a.account_type = 'DEMO' THEN 'Standard Demo' ELSE p.name END AS plan_name,
+            CASE WHEN a.account_type = 'DEMO' THEN 0 ELSE p.profit_target END AS profit_target,
+            CASE WHEN a.account_type = 'DEMO' THEN 0 ELSE p.max_drawdown_pct END AS max_drawdown_pct,
+            CASE WHEN a.account_type = 'DEMO' THEN 0 ELSE p.daily_loss_pct END AS daily_loss_pct,
+            CASE WHEN a.account_type = 'DEMO' THEN a.initial_balance ELSE p.simulated_capital END AS simulated_capital
      FROM accounts a 
      JOIN plans p ON a.plan_id = p.id 
-     WHERE LOWER(a.wallet_address) = LOWER(?)`,
+     WHERE LOWER(a.wallet_address) = LOWER(?)
+       AND (a.account_type != 'DEMO' OR EXISTS (
+         SELECT 1 FROM demo_account_settings WHERE id = 1 AND enabled = 1
+       ))`,
     [wallet],
     (err, rows) => {
       if (err) return res.status(500).json({ error: err.message });
-      res.json({ accounts: rows || [] });
+      res.json({
+        accounts: (rows || []).map(account => ({
+          ...account,
+          status: isDemoAccountExpired(account) ? 'EXPIRED' : account.status
+        }))
+      });
     }
   );
+});
+
+app.post('/api/accounts/demo/reset', sensitiveLimiter, requireWalletSession, requireUserNotSuspended, (req, res) => {
+  const accountId = typeof req.body?.account_id === 'string' ? req.body.account_id.trim() : '';
+  if (!accountId) return res.status(400).json({ error: 'Choose a demo account to reset.' });
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return res.status(500).json({ error: 'Unable to start the demo-account reset.' });
+      const rollback = (status, error) => db.run('ROLLBACK', () => res.status(status).json({ error }));
+      db.get(
+        `SELECT a.* FROM accounts a
+         JOIN demo_account_settings s ON s.id = 1 AND s.enabled = 1
+         WHERE a.id = ? AND LOWER(a.wallet_address) = LOWER(?) AND a.account_type = 'DEMO'`,
+        [accountId, req.walletAddress],
+        (accountErr, account) => {
+          if (accountErr) return rollback(500, 'Unable to load the demo account.');
+          if (!account) return rollback(404, 'Demo account not found or the feature is disabled.');
+          if (isDemoAccountExpired(account)) return rollback(410, 'This demo account has expired and cannot be reset.');
+          if (Number(account.admin_frozen) === 1) return rollback(403, 'This demo account is frozen by an administrator.');
+          const today = new Date().toISOString().slice(0, 10);
+          db.run(
+            `UPDATE trades SET status = 'CLOSED', pnl = CASE WHEN status = 'PENDING' THEN 0 ELSE COALESCE(pnl, 0) END,
+             close_reason = 'DEMO_RESET', cancel_reason = CASE WHEN status = 'PENDING' THEN 'DEMO_RESET' ELSE cancel_reason END,
+             closed_at = CURRENT_TIMESTAMP, remaining_units = 0, remaining_size_usd = 0
+             WHERE account_id = ? AND status IN ('OPEN', 'PENDING')`,
+            [accountId],
+            tradeErr => {
+              if (tradeErr) return rollback(500, 'Unable to close demo trades before resetting the balance.');
+              db.run(
+                `UPDATE accounts SET current_balance = initial_balance, current_equity = initial_balance,
+                 high_water_mark = initial_balance, daily_starting_balance = initial_balance, risk_day = ?
+                 WHERE id = ? AND account_type = 'DEMO' AND expires_at > ?`,
+                [today, accountId, Date.now()],
+                function(balanceErr) {
+                  if (balanceErr) return rollback(500, 'Unable to reset the demo balance.');
+                  if (this.changes !== 1) return rollback(410, 'This demo account has expired and cannot be reset.');
+                  db.run('COMMIT', commitErr => {
+                    if (commitErr) return rollback(500, 'Unable to commit the demo-account reset.');
+                    res.json({
+                      success: true,
+                      balance: Number(account.initial_balance),
+                      expires_at: Number(account.expires_at)
+                    });
+                  });
+                }
+              );
+            }
+          );
+        }
+      );
+    });
+  });
 });
 
 app.get('/api/withdrawals/availability', requireWalletSession, (req, res) => {
@@ -8285,7 +8614,7 @@ app.get('/api/withdrawals/availability', requireWalletSession, (req, res) => {
      JOIN plans p ON p.id = a.plan_id
      LEFT JOIN users u ON ${userWalletPredicate}
      LEFT JOIN withdrawals w ON w.account_id = a.id
-     WHERE ${walletPredicate}
+     WHERE ${walletPredicate} AND a.account_type != 'DEMO'
      GROUP BY a.id
      ORDER BY a.created_at DESC`,
     [req.walletAddress],
@@ -8489,6 +8818,7 @@ app.get('/api/accounts/details', requireWalletSession, (req, res) => {
       refreshRiskBaselines(accountId, (baselineErr, refreshedAccount) => {
         if (baselineErr) return res.status(500).json({ error: 'Unable to update daily account baselines.' });
         account = refreshedAccount;
+        if (isDemoAccountExpired(account)) account.status = 'EXPIRED';
         refreshAccountLock(account, (unlockErr, activeLock) => {
         if (unlockErr) return res.status(500).json({ error: 'Unable to refresh account lock status.' });
         db.all(`SELECT * FROM trades WHERE account_id = ? ORDER BY created_at DESC`, [accountId], (err2, trades) => {
@@ -8503,17 +8833,18 @@ app.get('/api/accounts/details', requireWalletSession, (req, res) => {
           ? (profitTarget / initialBalance) * 100
           : 0;
         
-        const maxAllowedDD = account.initial_balance * (account.max_drawdown_pct / 100);
+        const isDemo = account.account_type === DEMO_ACCOUNT_TYPE;
+        const maxAllowedDD = isDemo ? 0 : account.initial_balance * (account.max_drawdown_pct / 100);
         const mllFloor = getMllFloor(account, account);
         const riskBalance = getRiskBalance(account);
         const currentDD = Math.max(0, account.high_water_mark - riskBalance);
-        const ddProgress = Math.min(100, Math.max(0, (currentDD / maxAllowedDD) * 100));
+        const ddProgress = maxAllowedDD > 0 ? Math.min(100, Math.max(0, (currentDD / maxAllowedDD) * 100)) : 0;
 
-        const maxAllowedDLL = account.daily_starting_balance * (account.daily_loss_pct / 100);
+        const maxAllowedDLL = isDemo ? 0 : account.daily_starting_balance * (account.daily_loss_pct / 100);
         const currentDLL = Math.max(0, account.daily_starting_balance - riskBalance);
-        const dllProgress = Math.min(100, Math.max(0, (currentDLL / maxAllowedDLL) * 100));
-        const withdrawalFloor = getProtectedPayoutBalance(account.initial_balance, account.max_drawdown_pct);
-        const withdrawableAmount = getAvailableGrossWithdrawal(
+        const dllProgress = maxAllowedDLL > 0 ? Math.min(100, Math.max(0, (currentDLL / maxAllowedDLL) * 100)) : 0;
+        const withdrawalFloor = isDemo ? 0 : getProtectedPayoutBalance(account.initial_balance, account.max_drawdown_pct);
+        const withdrawableAmount = isDemo ? 0 : getAvailableGrossWithdrawal(
           account.current_balance,
           withdrawalFloor,
           Number(account.pending_withdrawal_amount || 0)
@@ -8657,6 +8988,7 @@ function findUsedFinancialTransactionId(transactionId, callback) {
 
 app.post('/api/accounts/purchase', sensitiveLimiter, requireWalletSession, requireUserNotSuspended, async (req, res) => {
   const { wallet_address, plan_id, tx_hash, chain_id } = req.body;
+  const paymentMethod = req.body?.payment_method === 'BALANCE' ? 'BALANCE' : 'CHAIN';
   const paymentAsset = typeof req.body?.payment_asset === 'string' ? req.body.payment_asset.toUpperCase() : 'USDT';
   const quantity = Number(req.body?.quantity ?? 1);
   const maxPurchaseQuantity = 10;
@@ -8738,7 +9070,9 @@ app.post('/api/accounts/purchase', sensitiveLimiter, requireWalletSession, requi
     let normalizedTxHash;
     let purchaseChainId = 0;
     let payerAddress = null;
-    if (!isFreeRedemption) {
+    if (!isFreeRedemption && paymentMethod === 'BALANCE') {
+      normalizedTxHash = `balance_${crypto.randomBytes(16).toString('hex')}`;
+    } else if (!isFreeRedemption) {
       if (typeof tx_hash !== 'string' || !Number.isInteger(Number(chain_id)) ||
           !['USDT', 'USDC'].includes(paymentAsset)) {
         return res.status(400).json({ error: 'A valid payment transaction and network are required.' });
@@ -8775,7 +9109,7 @@ app.post('/api/accounts/purchase', sensitiveLimiter, requireWalletSession, requi
         ? `pass_${rewardCode.code.toLowerCase()}`
         : `free_${crypto.randomBytes(16).toString('hex')}`;
     }
-    const recordedPaymentAsset = isFreeRedemption ? 'FREE' : paymentAsset;
+    const recordedPaymentAsset = isFreeRedemption ? 'FREE' : paymentMethod === 'BALANCE' ? 'USD' : paymentAsset;
 
     db.run('INSERT OR IGNORE INTO users (wallet_address) VALUES (?)', [wallet_address], (userErr) => {
       if (userErr) return res.status(500).json({ error: 'Unable to prepare the purchasing account.' });
@@ -8855,7 +9189,7 @@ app.post('/api/accounts/purchase', sensitiveLimiter, requireWalletSession, requi
                         : provisionAccounts(index + 1, onComplete)
                     );
                   };
-                  const completeProvisioning = () => provisionAccounts(0, () => {
+                  const provisionAndReward = () => provisionAccounts(0, () => {
                       const finishPurchase = () => db.run('COMMIT', (commitErr) => {
                         if (commitErr) return rollback(500, 'Unable to commit account provisioning.');
                         res.json({
@@ -8955,6 +9289,38 @@ app.post('/api/accounts/purchase', sensitiveLimiter, requireWalletSession, requi
                         );
                       });
                     });
+                  const completeProvisioning = () => {
+                    if (isFreeRedemption || paymentMethod !== 'BALANCE') return provisionAndReward();
+                    db.run(
+                      `UPDATE users SET cash_balance_cents = cash_balance_cents - ?
+                       WHERE ${walletSqlPredicate('wallet_address', req.walletType)} AND cash_balance_cents >= ?`,
+                      [Math.round(totalPrice * 100), wallet_address, Math.round(totalPrice * 100)],
+                      function(balanceErr) {
+                        if (balanceErr) return rollback(500, 'Unable to debit the user cash balance for this purchase.');
+                        if (this.changes !== 1) return rollback(409, 'Insufficient cash balance for this purchase.');
+                        db.get(
+                          `SELECT cash_balance_cents FROM users
+                           WHERE ${walletSqlPredicate('wallet_address', req.walletType)}`,
+                          [wallet_address],
+                          (afterErr, balanceRow) => {
+                            if (afterErr || !balanceRow) return rollback(500, 'Unable to verify the cash balance debit.');
+                            db.run(
+                              `INSERT INTO user_cash_balance_ledger
+                               (id, wallet_address, entry_type, delta_cents, balance_after_cents, reference_id, description)
+                               VALUES (?, ?, 'ACCOUNT_PURCHASE', ?, ?, ?, ?)`,
+                              [
+                                crypto.randomUUID(), wallet_address, -Math.round(totalPrice * 100), balanceRow.cash_balance_cents,
+                                normalizedTxHash, `${quantity} account purchase${quantity === 1 ? '' : 's'}`
+                              ],
+                              ledgerErr => ledgerErr
+                                ? rollback(500, 'Unable to record the cash balance purchase ledger entry.')
+                                : provisionAndReward()
+                            );
+                          }
+                        );
+                      }
+                    );
+                  };
                   if (packCertificate) {
                     return db.run(
                       `UPDATE battlepass_discount_certificates
@@ -9082,20 +9448,112 @@ app.post('/api/withdrawals/request', sensitiveLimiter, requireTradeSignature, re
     });
 });
 
+app.post('/api/withdrawals/cash-balance/request', sensitiveLimiter, requireTradeSignature, requireUserNotSuspended, (req, res) => {
+  const wallet = req.body?.wallet_address;
+  let amount;
+  try {
+    amount = normalizeCashAmount(req.body?.amount);
+  } catch {
+    return res.status(400).json({ success: false, error: 'Withdrawal amounts must be positive values with at most two decimal places.' });
+  }
+  const payoutChainId = Number(req.body?.payout_chain_id);
+  const payoutAsset = typeof req.body?.payout_asset === 'string' ? req.body.payout_asset.toUpperCase() : '';
+  if (normalizeWalletAddress(wallet, req.walletType) !== req.walletAddress ||
+      !isValidPayoutSelection(req.walletType, payoutChainId, payoutAsset)) {
+    return res.status(400).json({ success: false, error: 'Enter a valid withdrawal amount and supported payout network and asset.' });
+  }
+  const withdrawalId = `CBW-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+  const { gross, userAmount, adminShare } = splitWithdrawal(amount);
+  const rollback = (status, error) => db.run('ROLLBACK', () => res.status(status).json({ success: false, error }));
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return res.status(500).json({ success: false, error: 'Unable to start the cash balance withdrawal.' });
+      db.get(
+        `SELECT cash_balance_cents, admin_suspended, admin_suspend_reason
+         FROM users WHERE ${walletSqlPredicate('wallet_address', req.walletType)}`,
+        [req.walletAddress],
+        (userErr, user) => {
+          if (userErr) return rollback(500, 'Unable to load your cash balance.');
+          if (!user) return rollback(404, 'User profile not found.');
+          if (Number(user.admin_suspended) === 1) {
+            return rollback(403, `This user account is suspended by an administrator${user.admin_suspend_reason ? `: ${user.admin_suspend_reason}` : '.'}`);
+          }
+          if (Number(user.cash_balance_cents) < Math.round(gross * 100)) return rollback(409, 'Insufficient cash balance for this withdrawal.');
+          db.run(
+            `UPDATE users SET cash_balance_cents = cash_balance_cents - ?
+             WHERE ${walletSqlPredicate('wallet_address', req.walletType)} AND cash_balance_cents >= ?`,
+            [Math.round(gross * 100), req.walletAddress, Math.round(gross * 100)],
+            function(debitErr) {
+              if (debitErr) return rollback(500, 'Unable to reserve the cash balance for withdrawal.');
+              if (this.changes !== 1) return rollback(409, 'Insufficient cash balance for this withdrawal.');
+              db.get(
+                `SELECT cash_balance_cents FROM users WHERE ${walletSqlPredicate('wallet_address', req.walletType)}`,
+                [req.walletAddress],
+                (balanceErr, balance) => {
+                  if (balanceErr || !balance) return rollback(500, 'Unable to verify your cash balance after withdrawal.');
+                  db.run(
+                    `INSERT INTO withdrawals
+                     (id, account_id, wallet_address, type, plan_name, amount, user_amount, admin_share,
+                      user_ip, payout_chain_id, payout_asset, status, funds_deducted, created_at)
+                     VALUES (?, NULL, ?, 'CASH_BALANCE', 'Cash balance', ?, ?, ?, ?, ?, ?, 'PENDING', 1, datetime('now'))`,
+                    [
+                      withdrawalId, req.walletAddress, gross, userAmount, adminShare,
+                      req.ip, payoutChainId, payoutAsset
+                    ],
+                    insertErr => {
+                      if (insertErr) return rollback(500, 'Unable to create the cash balance withdrawal request.');
+                      db.run(
+                        `INSERT INTO user_cash_balance_ledger
+                         (id, wallet_address, entry_type, delta_cents, balance_after_cents, reference_id, description)
+                         VALUES (?, ?, 'WITHDRAWAL_REQUEST', ?, ?, ?, ?)`,
+                        [
+                          crypto.randomUUID(), req.walletAddress, -Math.round(gross * 100), balance.cash_balance_cents,
+                          withdrawalId, `Withdrawal requested: $${userAmount.toFixed(2)} ${payoutAsset} net; 10% admin share`
+                        ],
+                        ledgerErr => {
+                          if (ledgerErr) return rollback(500, 'Unable to record the cash balance withdrawal ledger entry.');
+                          db.run('COMMIT', commitErr => {
+                            if (commitErr) return rollback(500, 'Unable to commit the withdrawal request.');
+                            res.json({
+                              success: true,
+                              withdrawal_id: withdrawalId,
+                              gross,
+                              user_amount: userAmount,
+                              admin_share: adminShare,
+                              balance_usd: Number(balance.cash_balance_cents) / 100,
+                              message: `Withdrawal submitted: $${gross.toFixed(2)} gross, $${userAmount.toFixed(2)} to you, and $${adminShare.toFixed(2)} admin share.`
+                            });
+                          });
+                        }
+                      );
+                    }
+                  );
+                }
+              );
+            }
+          );
+        }
+      );
+    });
+  });
+});
+
 function loadAdminWithdrawals(req, res) {
   db.all(
     `SELECT w.id, w.account_id, w.wallet_address, w.amount, w.status, w.created_at, w.approved_at,
      w.payout_tx_hash, w.funds_deducted,
-     'ACCOUNT' as type, p.name as plan_name, w.user_ip, a.current_balance AS account_balance,
+     CASE WHEN w.type = 'CASH_BALANCE' THEN 'CASH_BALANCE' ELSE 'ACCOUNT' END as type,
+     CASE WHEN w.type = 'CASH_BALANCE' THEN 'Cash balance' ELSE p.name END as plan_name,
+     w.user_ip, a.current_balance AS account_balance,
      a.initial_balance, a.high_water_mark, a.admin_frozen, a.admin_freeze_reason,
      COALESCE(u.username, '') AS username,
      p.max_drawdown_pct,
      COALESCE(w.user_amount, ROUND(w.amount * 0.9, 2)) AS user_amount,
      COALESCE(w.admin_share, ROUND(w.amount - ROUND(w.amount * 0.9, 2), 2)) AS admin_share,
      w.payout_chain_id, COALESCE(w.payout_asset, 'USDT') AS payout_asset
-     FROM withdrawals w 
-     JOIN accounts a ON w.account_id = a.id 
-     JOIN plans p ON a.plan_id = p.id
+     FROM withdrawals w
+     LEFT JOIN accounts a ON w.account_id = a.id
+     LEFT JOIN plans p ON a.plan_id = p.id
      LEFT JOIN users u ON LOWER(u.wallet_address) = LOWER(w.wallet_address)
      UNION ALL
      SELECT id as id, NULL as account_id, wallet_address, amount, status, created_at,
@@ -9332,6 +9790,7 @@ app.post('/api/admin/users/search', sensitiveLimiter, requireTradeSignature, req
   }
   db.all(
     `SELECT u.wallet_address, u.username, u.created_at,
+            COALESCE(u.cash_balance_cents, 0) / 100.0 AS cash_balance_usd,
             COALESCE(u.admin_suspended, 0) AS admin_suspended, u.admin_suspend_reason,
             (SELECT l.locked_at FROM wallet_security_locks l
              WHERE LOWER(l.wallet_address) = LOWER(u.wallet_address) AND l.cleared_at IS NULL
@@ -9366,6 +9825,122 @@ app.post('/api/admin/users/search', sensitiveLimiter, requireTradeSignature, req
       res.json({ users: users || [] });
     }
   );
+});
+
+app.post('/api/admin/users/balance/challenge', sensitiveLimiter, requireWalletSession, requireAdminSession, (req, res) => {
+  const targetWallet = typeof req.body?.target_wallet === 'string'
+    ? normalizeWalletAddress(req.body.target_wallet.trim())
+    : null;
+  const operation = req.body?.operation;
+  let amount;
+  try {
+    amount = normalizeCashAmount(req.body?.amount);
+  } catch {
+    return res.status(400).json({ error: 'Balance adjustments must be positive values with at most two decimal places.' });
+  }
+  const amountCents = Math.round(amount * 100);
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+  if (!targetWallet || !['CREDIT', 'DEBIT'].includes(operation) ||
+      reason.length < 3 || reason.length > 200) {
+    return res.status(400).json({ error: 'Provide a valid user wallet, positive amount in cents, operation, and reason.' });
+  }
+  const now = Date.now();
+  for (const [id, challenge] of adminBalanceChallenges) {
+    if (challenge.expiresAt <= now) adminBalanceChallenges.delete(id);
+  }
+  if (adminBalanceChallenges.size >= 5000) {
+    return res.status(503).json({ error: 'Administrator balance authorization is temporarily unavailable.' });
+  }
+  const challengeId = crypto.randomUUID();
+  const expiresAt = now + 2 * 60 * 1000;
+  const message = [
+    'Blastrr administrator cash balance adjustment',
+    `Admin wallet: ${req.walletAddress}`,
+    `Target wallet: ${targetWallet}`,
+    `Operation: ${operation}`,
+    `Amount: ${(amountCents / 100).toFixed(2)} USD`,
+    `Reason: ${reason}`,
+    `Nonce: ${crypto.randomBytes(24).toString('hex')}`,
+    `Expires: ${expiresAt}`
+  ].join('\n');
+  adminBalanceChallenges.set(challengeId, {
+    adminWallet: req.walletAddress,
+    walletType: req.walletType,
+    targetWallet,
+    targetWalletType: getWalletType(targetWallet),
+    operation,
+    amount: amountCents / 100,
+    reason,
+    message,
+    expiresAt
+  });
+  res.json({ challenge_id: challengeId, challenge: message });
+});
+
+app.post('/api/admin/users/balance/adjust', sensitiveLimiter, requireWalletSession, requireAdminSession, (req, res) => {
+  const challengeId = typeof req.body?.challenge_id === 'string' ? req.body.challenge_id : '';
+  const challenge = adminBalanceChallenges.get(challengeId);
+  adminBalanceChallenges.delete(challengeId);
+  if (!challenge || challenge.expiresAt <= Date.now() ||
+      challenge.adminWallet !== req.walletAddress || challenge.walletType !== req.walletType ||
+      typeof req.body?.signature !== 'string') {
+    return res.status(401).json({ error: 'Administrator balance challenge expired or already used.' });
+  }
+  try {
+    if (!verifyTradeSignature(req.walletAddress, req.walletType, challenge.message, req.body.signature)) {
+      return res.status(401).json({ error: 'Administrator wallet signature does not match this balance adjustment.' });
+    }
+  } catch {
+    return res.status(401).json({ error: 'Administrator wallet signature could not be verified.' });
+  }
+  const rollback = (status, error) => db.run('ROLLBACK', () => res.status(status).json({ error }));
+  db.serialize(() => {
+    db.run('BEGIN IMMEDIATE', beginErr => {
+      if (beginErr) return res.status(500).json({ error: 'Unable to start the balance adjustment.' });
+      db.get(
+        `SELECT wallet_address FROM users WHERE ${walletSqlPredicate('wallet_address', challenge.targetWalletType)}`,
+        [challenge.targetWallet],
+        (userErr, user) => {
+          if (userErr) return rollback(500, 'Unable to find the target user.');
+          if (!user) return rollback(404, 'Target user was not found.');
+          const sign = challenge.operation === 'CREDIT' ? 1 : -1;
+          db.run(
+            `UPDATE users SET cash_balance_cents = cash_balance_cents + ?
+             WHERE ${walletSqlPredicate('wallet_address', challenge.targetWalletType)} AND cash_balance_cents + ? >= 0`,
+            [sign * Math.round(challenge.amount * 100), challenge.targetWallet, sign * Math.round(challenge.amount * 100)],
+            function(updateErr) {
+              if (updateErr) return rollback(500, 'Unable to update the user cash balance.');
+              if (this.changes !== 1) return rollback(409, 'The debit exceeds the user cash balance.');
+              db.get(
+              `SELECT cash_balance_cents FROM users WHERE ${walletSqlPredicate('wallet_address', challenge.targetWalletType)}`,
+                [challenge.targetWallet],
+                (balanceErr, balance) => {
+                  if (balanceErr || !balance) return rollback(500, 'Unable to verify the updated cash balance.');
+                  db.run(
+                    `INSERT INTO user_cash_balance_ledger
+                     (id, wallet_address, entry_type, delta_cents, balance_after_cents, description, admin_wallet)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                      crypto.randomUUID(), challenge.targetWallet,
+                      challenge.operation === 'CREDIT' ? 'ADMIN_CREDIT' : 'ADMIN_DEBIT',
+                      sign * Math.round(challenge.amount * 100), balance.cash_balance_cents, challenge.reason, req.walletAddress
+                    ],
+                    ledgerErr => {
+                      if (ledgerErr) return rollback(500, 'Unable to record the administrator balance adjustment.');
+                      db.run('COMMIT', commitErr => {
+                        if (commitErr) return rollback(500, 'Unable to commit the balance adjustment.');
+                        res.json({ success: true, balance_usd: Number(balance.cash_balance_cents) / 100 });
+                      });
+                    }
+                  );
+                }
+              );
+            }
+          );
+        }
+      );
+    });
+  });
 });
 
 app.post('/api/admin/users/action', sensitiveLimiter, requireTradeSignature, requireAdminWallet, (req, res) => {
@@ -9479,8 +10054,19 @@ app.post('/api/admin/users/accounts', sensitiveLimiter, requireTradeSignature, r
                       rw.status, NULL AS account_id
                FROM referral_withdrawals rw
                WHERE LOWER(rw.wallet_address) = LOWER(?)
+               UNION ALL
+               SELECT 'CASH_BALANCE_LEDGER' AS transaction_type, created_at, NULL AS paid_at,
+                      delta_cents / 100.0 AS amount, NULL AS gross_amount, NULL AS admin_share,
+                      'USD' AS asset, NULL AS chain_id, id AS transaction_id, NULL AS tx_hash,
+                      1 AS quantity,
+                      entry_type || ' · ' || COALESCE(description, '') ||
+                        ' · balance after $' || printf('%.2f', balance_after_cents / 100.0) ||
+                        CASE WHEN reference_id IS NULL THEN '' ELSE ' · reference ' || reference_id END AS description,
+                      entry_type AS status, NULL AS account_id
+               FROM user_cash_balance_ledger
+               WHERE ${walletSqlPredicate('wallet_address', getWalletType(wallet))}
                ORDER BY created_at DESC`,
-              [wallet],
+              [wallet, wallet, wallet, wallet],
               (transactionsErr, transactions) => {
                 if (transactionsErr) return res.status(500).json({ error: "Unable to load this user's financial transactions." });
                 res.json({ accounts: rows, financial_transactions: transactions || [], ...security });
@@ -9553,8 +10139,9 @@ app.post('/api/admin/withdrawals/action', sensitiveLimiter, requireTradeSignatur
   const { withdrawal_id, action, type } = req.body;
   const requestedTxHash = typeof req.body?.payout_tx_hash === 'string' ? req.body.payout_tx_hash.trim() : '';
   const isCommission = type === 'COMMISSION';
+  const isCashBalance = type === 'CASH_BALANCE';
   const validActions = isCommission ? ['REJECT', 'PAID'] : ['APPROVE', 'REJECT', 'PAID'];
-  if (!withdrawal_id || !validActions.includes(action) || !['ACCOUNT', 'COMMISSION'].includes(type)) {
+  if (!withdrawal_id || !validActions.includes(action) || !['ACCOUNT', 'CASH_BALANCE', 'COMMISSION'].includes(type)) {
     return res.status(400).json({ error: "A valid withdrawal ID and action are required." });
   }
   if (action === 'PAID' && !requestedTxHash) {
@@ -9569,7 +10156,7 @@ app.post('/api/admin/withdrawals/action', sensitiveLimiter, requireTradeSignatur
         const rollback = (status, error) => db.run('ROLLBACK', () => res.status(status).json({ error }));
         if (err) return rollback(500, 'Unable to load withdrawal request.');
         if (!wdr) return rollback(404, 'Withdrawal request not found.');
-        if (action === 'APPROVE' && !wdr.account_id) {
+        if (action === 'APPROVE' && !wdr.account_id && !isCashBalance) {
           return rollback(409, 'This withdrawal is not linked to an account and cannot be approved.');
         }
         const expectedStatus = action === 'APPROVE'
@@ -9613,7 +10200,9 @@ app.post('/api/admin/withdrawals/action', sensitiveLimiter, requireTradeSignatur
             db.run('COMMIT', (commitErr) => {
               if (commitErr) return rollback(500, 'Unable to commit withdrawal update.');
               const message = action === 'APPROVE'
-                ? 'Withdrawal approved. The account balance was deducted and trading is available again; record the payout transaction when it is sent.'
+                ? isCashBalance
+                  ? 'Cash balance withdrawal approved. Funds remain reserved; record the payout transaction when it is sent.'
+                  : 'Withdrawal approved. The account balance was deducted and trading is available again; record the payout transaction when it is sent.'
                 : action === 'PAID'
                   ? 'Withdrawal marked as paid.'
                   : 'Withdrawal rejected.';
@@ -9623,6 +10212,40 @@ app.post('/api/admin/withdrawals/action', sensitiveLimiter, requireTradeSignatur
         );
 
         const processWithdrawal = () => {
+          if (isCashBalance) {
+            if (action !== 'REJECT' || Number(wdr.funds_deducted) !== 1) return updateStatus();
+            const withdrawalWalletType = getWalletType(wdr.wallet_address);
+            db.run(
+              `UPDATE users SET cash_balance_cents = cash_balance_cents + ?
+               WHERE ${walletSqlPredicate('wallet_address', withdrawalWalletType)}`,
+              [Math.round(Number(wdr.amount) * 100), wdr.wallet_address],
+              function(refundErr) {
+                if (refundErr) return rollback(500, 'Unable to return reserved cash balance funds.');
+                if (this.changes !== 1) return rollback(404, 'User cash balance was not found for the refund.');
+                db.get(
+                  `SELECT cash_balance_cents FROM users
+                   WHERE ${walletSqlPredicate('wallet_address', withdrawalWalletType)}`,
+                  [wdr.wallet_address],
+                  (balanceErr, balance) => {
+                    if (balanceErr || !balance) return rollback(500, 'Unable to verify the refunded cash balance.');
+                    db.run(
+                      `INSERT INTO user_cash_balance_ledger
+                       (id, wallet_address, entry_type, delta_cents, balance_after_cents, reference_id, description, admin_wallet)
+                       VALUES (?, ?, 'WITHDRAWAL_REFUND', ?, ?, ?, ?, ?)`,
+                      [
+                        crypto.randomUUID(), wdr.wallet_address, Math.round(Number(wdr.amount) * 100), balance.cash_balance_cents,
+                        withdrawal_id, 'Cash balance withdrawal rejected and refunded', req.walletAddress
+                      ],
+                      ledgerErr => ledgerErr
+                        ? rollback(500, 'Unable to record the cash balance withdrawal refund.')
+                        : updateStatus()
+                    );
+                  }
+                );
+              }
+            );
+            return;
+          }
           if (isCommission || !wdr.account_id || action === 'PAID') return updateStatus();
           if (action === 'REJECT') {
             if (Number(wdr.funds_deducted) !== 1) return updateStatus();
@@ -10073,6 +10696,7 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
   }
   db.get(
     `SELECT a.*, p.max_drawdown_pct, p.daily_loss_pct,
+     EXISTS(SELECT 1 FROM demo_account_settings WHERE id = 1 AND enabled = 1) AS demo_enabled,
      COALESCE((SELECT SUM(w.amount) FROM withdrawals w
        WHERE w.account_id = a.id AND w.status = 'PENDING'), 0) AS pending_withdrawal_amount
      FROM accounts a JOIN plans p ON a.plan_id = p.id WHERE a.id = ?`,
@@ -10083,10 +10707,19 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
       if (account.wallet_address.toLowerCase() !== walletAddress) {
         return callback({ status: 403, error: 'Wallet does not own this account.' });
       }
+      if (account.account_type === DEMO_ACCOUNT_TYPE && Number(account.demo_enabled) !== 1) {
+        return callback({ status: 403, error: 'Demo accounts are currently disabled.' });
+      }
+      if (isDemoAccountExpired(account)) {
+        return callback({ status: 410, error: 'This demo account has expired.' });
+      }
 
       refreshRiskBaselines(accountId, (baselineErr, refreshedAccount) => {
         if (baselineErr) return callback({ status: 500, error: 'Unable to update daily account baselines.' });
         account = refreshedAccount;
+        if (isDemoAccountExpired(account)) {
+          return callback({ status: 410, error: 'This demo account has expired.' });
+        }
         unlockExpiredAccount(account, (unlockErr, activeLock) => {
           if (unlockErr) return callback({ status: 500, error: 'Unable to refresh account lock status.' });
           if (Number(account.admin_frozen) === 1) {
@@ -10242,10 +10875,13 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
                       db.run(
                       `UPDATE accounts SET current_balance = current_balance - ?
                        WHERE id = ? AND (current_balance >= ? OR ? = 0) AND status = 'ACTIVE' AND admin_frozen = 0
+                       AND (account_type != 'DEMO' OR (expires_at > ? AND EXISTS (
+                         SELECT 1 FROM demo_account_settings WHERE id = 1 AND enabled = 1
+                       )))
                        AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE account_id = ? AND status = 'PENDING')
                        AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(u.wallet_address) = LOWER(accounts.wallet_address)
                                        AND COALESCE(u.admin_suspended, 0) = 1)`,
-                      [reserveMargin, accountId, reserveMargin, reserveMargin, accountId],
+                      [reserveMargin, accountId, reserveMargin, reserveMargin, Date.now(), accountId],
                       function(updateErr) {
                         if (updateErr) {
                           return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to reserve account balance.' }));
@@ -10316,10 +10952,13 @@ function executeTradeForAccount(accountId, order, walletAddress, callback) {
                               db.run(
                                 `UPDATE accounts SET current_balance = current_balance - ?
                                  WHERE id = ? AND current_balance >= ? AND status = 'ACTIVE' AND admin_frozen = 0
+                                   AND (account_type != 'DEMO' OR (expires_at > ? AND EXISTS (
+                                     SELECT 1 FROM demo_account_settings WHERE id = 1 AND enabled = 1
+                                   )))
                                    AND NOT EXISTS (SELECT 1 FROM withdrawals WHERE account_id = ? AND status = 'PENDING')
                                    AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(u.wallet_address) = LOWER(accounts.wallet_address)
                                                    AND COALESCE(u.admin_suspended, 0) = 1)`,
-                                [marginToReserve, accountId, marginToReserve, accountId],
+                                [marginToReserve, accountId, marginToReserve, Date.now(), accountId],
                                 function(reserveErr) {
                                   if (reserveErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to reserve account balance.' }));
                                   if (this.changes !== 1) {
@@ -10574,7 +11213,7 @@ app.post('/api/trades/execute', sensitiveLimiter, requireWalletSession, walletAc
 
 function updateTradeForWallet(tradeId, walletAddress, changes, callback) {
   db.get(
-    `SELECT t.*, a.wallet_address FROM trades t
+    `SELECT t.*, a.wallet_address, a.account_type, a.expires_at FROM trades t
      JOIN accounts a ON a.id = t.account_id
      WHERE t.id = ? AND t.status IN ('OPEN', 'PENDING')`,
     [tradeId],
@@ -10583,6 +11222,9 @@ function updateTradeForWallet(tradeId, walletAddress, changes, callback) {
       if (!trade) return callback({ status: 404, error: 'Open trade not found.' });
       if (trade.wallet_address.toLowerCase() !== walletAddress) {
         return callback({ status: 403, error: 'Wallet does not own this trade.' });
+      }
+      if (isDemoAccountExpired(trade)) {
+        return callback({ status: 410, error: 'This demo account has expired.' });
       }
       const market = getTradeMarket(trade.symbol);
       if (!market || market.enabled === false) return callback({ status: 409, error: 'The trade market is no longer available.' });
@@ -10876,9 +11518,11 @@ function closeTradeForWallet(tradeId, walletAddress, callback, options = {}) {
                       return db.run('ROLLBACK', () => callback({ status: 409, error: 'Trade was already closed.' }));
                     }
                     db.run(
-                      `UPDATE accounts SET current_balance = current_balance + ?, current_equity = current_equity + ?
+                      `UPDATE accounts
+                       SET current_balance = CASE WHEN account_type = 'DEMO' THEN MAX(0, current_balance + ?) ELSE current_balance + ? END,
+                           current_equity = CASE WHEN account_type = 'DEMO' THEN MAX(0, current_equity + ?) ELSE current_equity + ? END
                        WHERE id = ?`,
-                      [returnedMargin, pnl, currentTrade.account_id],
+                      [returnedMargin, returnedMargin, pnl, pnl, currentTrade.account_id],
                       (balanceErr) => {
                         if (balanceErr) return db.run('ROLLBACK', () => callback({ status: 500, error: 'Unable to settle trade.' }));
                         loadAccountWithLiveRisk(currentTrade.account_id, (accountErr, account) => {
