@@ -644,6 +644,14 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
   assert.match(appJs, /function renderActiveChartIndicators/);
 });
 
+test('price scale stays manually positioned after fitting chart history', () => {
+  const fitChartFunction = appJs.match(/function fitLiveMarketChartContent\(\) \{[\s\S]*?\n        \}/)?.[0];
+  assert.ok(fitChartFunction);
+  assert.match(fitChartFunction, /liveMarketChart\.timeScale\(\)\.fitContent\(\)/);
+  assert.match(fitChartFunction, /liveMarketChart\.priceScale\('right'\)\.applyOptions\(\{ autoScale: false \}\)/);
+  assert.equal((appJs.match(/fitLiveMarketChartContent\(\);/g) || []).length, 2);
+});
+
 test('open positions show margin and notional separately and refresh PnL with live quotes', () => {
   assert.match(appHtml, /<th>Margin \/ Notional \(\$\)<\/th>/);
   assert.match(appJs, /const notional = isForex\s+\? units \* Number\(trd\.entry_price\) \* quoteToUsdRate\s+: units \* Number\(trd\.entry_price\)/);

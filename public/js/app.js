@@ -1487,6 +1487,11 @@ let connectedWallet = null;
             };
         }
 
+        function fitLiveMarketChartContent() {
+            liveMarketChart.timeScale().fitContent();
+            liveMarketChart.priceScale('right').applyOptions({ autoScale: false });
+        }
+
         function formatChartTimeInNewYork(time) {
             return formatChartAxisTime(time);
         }
@@ -1748,7 +1753,7 @@ let connectedWallet = null;
                     liveMarketLastCandle = { ...data.candles[data.candles.length - 1] };
                     forexChartStats = data.stats;
                     refreshChartIndicators();
-                    liveMarketChart.timeScale().fitContent();
+                    fitLiveMarketChartContent();
                     renderChartTradeOverlays(displayedOpenTrades);
                     liveMarketChartHistoryFailed = false;
                     liveMarketChartStatus.remove();
@@ -1802,7 +1807,7 @@ let connectedWallet = null;
                 liveMarketFirstCandleTime = candles[0].time;
                 liveMarketLastCandle = { ...candles[candles.length - 1] };
                 refreshChartIndicators();
-                liveMarketChart.timeScale().fitContent();
+                fitLiveMarketChartContent();
                 renderChartTradeOverlays(displayedOpenTrades);
                 liveMarketChartStatus.remove();
                 liveMarketChartStatus = null;
