@@ -2972,8 +2972,8 @@
         #tradeView .chart-market-stat > strong { font-size: 11px; }
         #tradeView .chart-market-stat:first-child > strong { color: #f3efff; font-size: 13px; }
         #tradeView .live-market-chart-host {
-            height: clamp(350px, calc(100dvh - 325px), 790px);
-            min-height: 350px;
+            height: clamp(400px, calc(100dvh - 250px), 900px);
+            min-height: 400px;
             border-radius: 7px;
         }
         #tradeView .order-card {
