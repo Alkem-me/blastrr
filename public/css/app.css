@@ -903,6 +903,7 @@
         .live-market-trade-label { pointer-events: auto; cursor: ns-resize; touch-action: none; }
         .live-market-trade-label rect { fill: rgba(8, 12, 16, 0.94); stroke-width: 1; }
         .live-market-trade-label text { fill: #f3f4f6; font: 600 10px Inter, sans-serif; font-variant-numeric: tabular-nums; }
+        .live-market-trade-label .live-market-trade-pnl { font-size: 11px; font-weight: 800; }
         .live-market-trade-label .live-market-trade-pnl.is-positive { fill: #34d399; }
         .live-market-trade-label .live-market-trade-pnl.is-negative { fill: #ef4444; }
         .live-market-trade-label circle { stroke: #080c10; stroke-width: 2; }
