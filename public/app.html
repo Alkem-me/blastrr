@@ -513,6 +513,10 @@
                             </div>
                             <input type="hidden" id="order-type" value="MARKET">
                         </div>
+                        <div id="limit-order-side-tabs" class="order-mode-tabs limit-order-side-tabs" role="group" aria-label="Limit order direction" hidden>
+                            <button type="button" class="order-mode-tab is-active" data-limit-order-side="BUY" aria-pressed="true" onclick="selectLimitOrderSide('BUY')">Buy / Long</button>
+                            <button type="button" class="order-mode-tab" data-limit-order-side="SELL" aria-pressed="false" onclick="selectLimitOrderSide('SELL')">Sell / Short</button>
+                        </div>
 
                         <div class="form-group">
                             <label id="order-price-label" for="order-price">Live Reference Price (orders use a fresh quote)</label>
@@ -581,8 +585,7 @@
                         </div>
                         <div id="limit-order-preview-actions" class="limit-order-preview-actions" hidden>
                             <p id="limit-order-preview-status" role="status">Review the chart preview before placing this limit order.</p>
-                            <button id="confirm-limit-order" type="button" class="limit-order-confirm-button" onclick="confirmLimitOrder()">Place Limit Order</button>
-                            <button type="button" class="limit-order-cancel-button" onclick="clearLimitOrderPreview()">Cancel preview</button>
+                            <button type="button" class="limit-order-cancel-button" onclick="clearLimitOrderPreview()">Cancel limit</button>
                         </div>
                         <p id="trade-feedback" class="trade-feedback" role="status" aria-live="polite"></p>
                     </div>

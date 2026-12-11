@@ -104,6 +104,7 @@ let connectedWallet = null;
         let tradeExecutionInProgress = false;
         let tradeUpdateInProgress = false;
         let pendingLimitDraftSide = null;
+        let lastLimitDraftSide = 'BUY';
         let draftUsesPriceStops = false;
         const accountCalendarMonths = new Map();
         const accountJournalDays = new Map();
@@ -2515,7 +2516,7 @@ let connectedWallet = null;
                     );
                     for (const [field, color, caption] of [
                         ['sl', LIVE_CHART_THEME.down, 'SL'],
-                        ['tp', '#22d3ee', 'TP']
+                        ['tp', LIVE_CHART_THEME.up, 'TP']
                     ]) {
                         const level = Number(overlayTrade[field]);
                         if (!Number.isFinite(level) || level <= 0) continue;
@@ -2553,13 +2554,15 @@ let connectedWallet = null;
                         ? { field: liveMarketTradeDrag.field, price: liveMarketTradeDrag.previewPrice }
                         : {}
                 );
-                const confirmButton = document.getElementById('confirm-limit-order');
+                const limitSideButton = document.getElementById(
+                    pendingLimitDraftSide === 'SELL' ? 'order-sell-button' : 'order-buy-button'
+                );
                 const previewStatus = document.getElementById('limit-order-preview-status');
-                if (confirmButton && pendingLimitDraftSide) confirmButton.disabled = !draft;
+                if (limitSideButton && pendingLimitDraftSide) limitSideButton.disabled = !draft;
                 if (previewStatus && pendingLimitDraftSide) {
                     previewStatus.textContent = draft
-                        ? `Review the ${pendingLimitDraftSide === 'BUY' ? 'Buy' : 'Sell'} Limit lines and estimated SL/TP P&L on the chart. Drag a handle to adjust before placing.`
-                        : 'Enter a valid limit price, position size, and positive finite SL/TP values before placing.';
+                        ? `Review the ${pendingLimitDraftSide === 'BUY' ? 'Buy' : 'Sell'} Limit lines on the chart. Drag entry, SL, or TP before placing.`
+                        : 'Enter a valid limit price and position size, and correct any invalid SL/TP values.';
                 }
                 if (draft) {
                     const draftMarketPrice = Number(marketQuotesBySymbol.get(draft.symbol)?.price ?? draft.trigger_price);
@@ -2592,7 +2595,7 @@ let connectedWallet = null;
                     );
                     for (const [field, color, caption] of [
                         ['sl', LIVE_CHART_THEME.down, 'SL'],
-                        ['tp', '#22d3ee', 'TP']
+                        ['tp', LIVE_CHART_THEME.up, 'TP']
                     ]) {
                         if (draft[field] == null) continue;
                         createTradeOverlayLine(
@@ -3093,13 +3096,75 @@ let connectedWallet = null;
             connectMarketDataStream();
         }
 
+        function limitUsesAbsoluteProtectionPrices() {
+            const market = findConfiguredMarket(document.getElementById('order-symbol')?.value);
+            return document.getElementById('order-sl-tp-amount-mode')?.checked !== true &&
+                (draftUsesPriceStops || market?.asset_class !== 'FOREX');
+        }
+
+        function mirrorLimitProtectionPrices(entryPrice) {
+            const stopInput = document.getElementById('order-sl');
+            const targetInput = document.getElementById('order-tp');
+            if (!stopInput || !targetInput) return;
+            const mirrored = TradeOverlayRules.mirrorTradeProtectionPrices(
+                entryPrice,
+                stopInput.value,
+                targetInput.value
+            );
+            stopInput.value = mirrored.sl == null ? '' : String(mirrored.sl);
+            targetInput.value = mirrored.tp == null ? '' : String(mirrored.tp);
+        }
+
+        function syncLimitOrderControls() {
+            const isLimit = document.getElementById('order-type')?.value === 'LIMIT';
+            const sideTabs = document.getElementById('limit-order-side-tabs');
+            const orderActions = document.querySelector('.order-actions');
+            const buyButton = document.getElementById('order-buy-button');
+            const sellButton = document.getElementById('order-sell-button');
+            if (sideTabs) sideTabs.hidden = !isLimit;
+            orderActions?.classList.toggle('is-limit-order', isLimit);
+            if (buyButton) {
+                buyButton.hidden = isLimit && pendingLimitDraftSide === 'SELL';
+                buyButton.textContent = isLimit ? 'Place Buy Limit' : 'Execute Buy / Long';
+            }
+            if (sellButton) {
+                sellButton.hidden = isLimit && pendingLimitDraftSide === 'BUY';
+                sellButton.textContent = isLimit ? 'Place Sell Limit' : 'Execute Sell / Short';
+            }
+            document.querySelectorAll('[data-limit-order-side]').forEach(button => {
+                const isSelected = isLimit && button.dataset.limitOrderSide === pendingLimitDraftSide;
+                button.classList.toggle('is-active', isSelected);
+                button.setAttribute('aria-pressed', String(isSelected));
+            });
+        }
+
+        function selectLimitOrderSide(side) {
+            if (!['BUY', 'SELL'].includes(side) ||
+                document.getElementById('order-type')?.value !== 'LIMIT') return;
+            const previousSide = pendingLimitDraftSide;
+            if (previousSide && previousSide !== side && limitUsesAbsoluteProtectionPrices()) {
+                try {
+                    mirrorLimitProtectionPrices(document.getElementById('order-price')?.value);
+                } catch (error) {
+                    setTradeFeedback(error.message || 'Unable to reverse the SL/TP trigger prices for this side.');
+                    return;
+                }
+            }
+            pendingLimitDraftSide = side;
+            lastLimitDraftSide = side;
+            const previewActions = document.getElementById('limit-order-preview-actions');
+            if (previewActions) previewActions.hidden = false;
+            syncLimitOrderControls();
+            renderChartTradeOverlays(displayedOpenTrades);
+        }
+
         function updateOrderType(orderType) {
             const normalizedOrderType = String(orderType || 'MARKET').toUpperCase() === 'LIMIT' ? 'LIMIT' : 'MARKET';
             const isLimit = normalizedOrderType === 'LIMIT';
-            pendingLimitDraftSide = null;
-            draftUsesPriceStops = false;
+            const previousLimitSide = pendingLimitDraftSide || lastLimitDraftSide;
             const orderTypeInput = document.getElementById('order-type');
             if (orderTypeInput) orderTypeInput.value = normalizedOrderType;
+            pendingLimitDraftSide = isLimit ? 'BUY' : null;
             document.querySelectorAll('[data-order-type]').forEach(button => {
                 const isSelected = button.dataset.orderType === normalizedOrderType;
                 button.classList.toggle('is-active', isSelected);
@@ -3114,18 +3179,8 @@ let connectedWallet = null;
                     ? 'Manage unfilled limit orders. Filled orders move to Market Positions.'
                     : 'Manage filled positions and their live PnL, including filled limit orders.';
             }
-            const buyButton = document.getElementById('order-buy-button');
-            const sellButton = document.getElementById('order-sell-button');
-            if (buyButton) {
-                buyButton.textContent = isLimit ? 'Preview Buy Limit' : 'Execute Buy / Long';
-                buyButton.classList.remove('is-preview-selected');
-            }
-            if (sellButton) {
-                sellButton.textContent = isLimit ? 'Preview Sell Limit' : 'Execute Sell / Short';
-                sellButton.classList.remove('is-preview-selected');
-            }
             const previewActions = document.getElementById('limit-order-preview-actions');
-            if (previewActions) previewActions.hidden = true;
+            if (previewActions) previewActions.hidden = !isLimit;
 
             const priceLabel = document.getElementById('order-price-label');
             const priceInput = document.getElementById('order-price');
@@ -3144,6 +3199,22 @@ let connectedWallet = null;
                     if (currentLivePrice > 0) priceInput.value = currentLivePrice;
                 }
             }
+            if (isLimit) {
+                if (previousLimitSide === 'SELL' && limitUsesAbsoluteProtectionPrices()) {
+                    try {
+                        mirrorLimitProtectionPrices(priceInput?.value);
+                    } catch (error) {
+                        pendingLimitDraftSide = 'SELL';
+                        setTradeFeedback(error.message || 'Unable to reverse the SL/TP trigger prices for the default Buy preview.');
+                    }
+                }
+                lastLimitDraftSide = pendingLimitDraftSide;
+                const previewStatus = document.getElementById('limit-order-preview-status');
+                if (previewStatus) {
+                    previewStatus.textContent = `Review the ${pendingLimitDraftSide === 'BUY' ? 'Buy' : 'Sell'} Limit lines on the chart. Drag entry, SL, or TP before placing the order.`;
+                }
+            }
+            syncLimitOrderControls();
             calculateMetrics();
             renderChartTradeOverlays(displayedOpenTrades);
             if (selectedAccountId) {
@@ -3159,22 +3230,8 @@ let connectedWallet = null;
             }
         }
 
-        function confirmLimitOrder() {
-            if (!pendingLimitDraftSide) {
-                setTradeFeedback('Choose Buy Limit or Sell Limit to preview an order first.');
-                return;
-            }
-            executeTrade(pendingLimitDraftSide, true);
-        }
-
         function clearLimitOrderPreview() {
-            pendingLimitDraftSide = null;
-            draftUsesPriceStops = false;
-            const previewActions = document.getElementById('limit-order-preview-actions');
-            if (previewActions) previewActions.hidden = true;
-            document.getElementById('order-buy-button')?.classList.remove('is-preview-selected');
-            document.getElementById('order-sell-button')?.classList.remove('is-preview-selected');
-            renderChartTradeOverlays(displayedOpenTrades);
+            updateOrderType('MARKET');
             setTradeFeedback('');
         }
 
@@ -11880,21 +11937,10 @@ let connectedWallet = null;
             }
         }
 
-        async function executeTrade(side, confirmLimit = false) {
+        async function executeTrade(side) {
             const orderType = document.getElementById('order-type')?.value || 'MARKET';
-            if (orderType === 'LIMIT' && !confirmLimit) {
-                pendingLimitDraftSide = side;
-                document.getElementById('order-buy-button')?.classList.toggle('is-preview-selected', side === 'BUY');
-                document.getElementById('order-sell-button')?.classList.toggle('is-preview-selected', side === 'SELL');
-                const previewActions = document.getElementById('limit-order-preview-actions');
-                if (previewActions) previewActions.hidden = false;
-                const previewStatus = document.getElementById('limit-order-preview-status');
-                if (previewStatus) previewStatus.textContent = `Review the ${side === 'BUY' ? 'Buy' : 'Sell'} Limit lines and estimated SL/TP P&L on the chart. Drag a handle to adjust before placing.`;
-                renderChartTradeOverlays(displayedOpenTrades);
-                return;
-            }
             if (orderType === 'LIMIT' && pendingLimitDraftSide !== side) {
-                setTradeFeedback('The selected order side changed. Preview the intended side again before placing it.');
+                selectLimitOrderSide(side);
                 return;
             }
             if (tradeExecutionInProgress) return;
@@ -11978,12 +12024,7 @@ let connectedWallet = null;
                 const data = await res.json();
                 if (data.success) {
                     if (orderType === 'LIMIT') {
-                        pendingLimitDraftSide = null;
-                        draftUsesPriceStops = false;
-                        const previewActions = document.getElementById('limit-order-preview-actions');
-                        if (previewActions) previewActions.hidden = true;
-                        document.getElementById('order-buy-button')?.classList.remove('is-preview-selected');
-                        document.getElementById('order-sell-button')?.classList.remove('is-preview-selected');
+                        syncLimitOrderControls();
                     }
                     const resultPrice = Number(data.execution_price ?? price).toLocaleString(undefined, { maximumFractionDigits: 8 });
                     const nettingSummary = data.netted_units

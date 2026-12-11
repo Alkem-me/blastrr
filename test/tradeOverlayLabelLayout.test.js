@@ -53,5 +53,7 @@ test('chart trade overlays use side-aware layout for open and draft trades', () 
   );
   assert.equal((render.match(/TradeOverlayRules\.layoutTradeOverlayLabelPositions\(/g) || []).length, 2);
   assert.match(render, /labelPositions\[entryField\]/);
+  assert.equal((render.match(/\['sl', LIVE_CHART_THEME\.down, 'SL'\]/g) || []).length, 2);
+  assert.equal((render.match(/\['tp', LIVE_CHART_THEME\.up, 'TP'\]/g) || []).length, 2);
   assert.match(render, /draftLabelPositions\[field\]/);
 });

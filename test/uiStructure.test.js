@@ -925,8 +925,13 @@ test('market charts and prices use Binance and Bitget data with trade overlays',
   assert.match(appJs, /function tradeOverlayWhileDragging\(trade\)/);
   assert.doesNotMatch(appJs, /liveMarketCandleSeries\.createPriceLine/);
   assert.match(appJs, /liveMarketCandleSeries\.setMarkers/);
-  assert.match(appHtml, /id="confirm-limit-order"/);
-  assert.match(appJs, /isLimit \? 'Preview Sell Limit'/);
+  assert.match(appHtml, /id="limit-order-side-tabs"[^>]*aria-label="Limit order direction" hidden/);
+  assert.match(appJs, /pendingLimitDraftSide = isLimit \? 'BUY' : null/);
+  assert.match(appJs, /buyButton\.hidden = isLimit && pendingLimitDraftSide === 'SELL'/);
+  assert.match(appJs, /sellButton\.hidden = isLimit && pendingLimitDraftSide === 'BUY'/);
+  assert.match(appJs, /TradeOverlayRules\.mirrorTradeProtectionPrices/);
+  assert.match(appJs, /function getDraftLimitPreview/);
+  assert.doesNotMatch(appHtml, /confirm-limit-order/);
   assert.match(appJs, /walletFetch\('\/api\/trades\/update'/);
   assert.doesNotMatch(appHtml, /Open trades: entry, SL &amp; TP levels/);
   assert.match(marketDataProvidersJs, /payload\.code !== '00000'/);
@@ -1108,7 +1113,7 @@ test('trade actions reuse the signed wallet session and do not show modal succes
 test('Forex order execution can resolve quote-to-USD conversion outside the metrics function', () => {
   const helperStart = appJs.indexOf('function getClientForexQuoteToUsdRate(');
   const metricsStart = appJs.indexOf('function calculateMetrics() {');
-  const executeStart = appJs.indexOf('async function executeTrade(side, confirmLimit = false) {');
+  const executeStart = appJs.indexOf('async function executeTrade(side) {');
   const executeEnd = appJs.indexOf('async function closeTrade(', executeStart);
   assert.ok(helperStart >= 0 && helperStart < metricsStart);
   assert.match(appJs.slice(executeStart, executeEnd), /getClientForexQuoteToUsdRate\(selectedMarket\.quote_currency\)/);
