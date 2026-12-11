@@ -613,8 +613,9 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
   assert.match(appJs, /up: '#72f0c3'/);
   assert.match(appJs, /down: '#ff638e'/);
   assert.match(appJs, /background: \{ color: LIVE_CHART_THEME\.background \}/);
-  assert.match(appJs, /handleScroll: \{[\s\S]*?pressedMouseMove: true,[\s\S]*?horzTouchDrag: true,[\s\S]*?vertTouchDrag: true/);
-  assert.match(appJs, /handleScale: \{[\s\S]*?axisPressedMouseMove: \{ time: true, price: true \},[\s\S]*?mouseWheel: true,[\s\S]*?pinch: true/);
+  assert.match(appJs, /handleScroll: \{[\s\S]*?mouseWheel: true,[\s\S]*?pressedMouseMove: true,[\s\S]*?horzTouchDrag: true,[\s\S]*?vertTouchDrag: true/);
+  assert.match(appJs, /handleScale: \{[\s\S]*?axisPressedMouseMove: \{ time: true, price: true \},[\s\S]*?mouseWheel: false,[\s\S]*?pinch: true/);
+  assert.match(appHtml, /title="Drag chart to pan; drag the right axis to zoom prices and the bottom axis to zoom time"/);
   assert.match(appJs, /shiftVisibleRangeOnNewBar: false/);
   assert.match(appJs, /tickMarkFormatter: formatChartAxisTime/);
   assert.match(appJs, /function formatChartAxisTime\(time, tickMarkType\)/);

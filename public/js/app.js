@@ -1517,7 +1517,7 @@ let connectedWallet = null;
                 },
                 handleScale: {
                     axisPressedMouseMove: { time: true, price: true },
-                    mouseWheel: true,
+                    mouseWheel: false,
                     pinch: true
                 },
                 timeScale: {
