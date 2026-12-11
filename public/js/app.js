@@ -656,6 +656,19 @@ let connectedWallet = null;
                     liveMarketChart?.timeScale().scrollToRealTime();
                     chartDrawingStatus('Showing the latest live data.');
                 }
+                if (actionButton?.dataset.chartDrawingAction === 'fullscreen') {
+                    void toggleLiveChartFullscreen();
+                }
+            });
+            document.addEventListener('fullscreenchange', () => {
+                syncLiveChartFullscreenButton();
+                const width = liveMarketDrawingHost?.clientWidth || 0;
+                const height = liveMarketDrawingHost?.clientHeight || 0;
+                if (liveMarketChart && width > 0 && height > 0) {
+                    liveMarketChart.resize(width, height);
+                    renderLiveChartDrawings();
+                    renderChartTradeOverlays(displayedOpenTrades);
+                }
             });
             document.addEventListener('keydown', event => {
                 if (event.key === 'Escape' && activeChartDrawingTool) selectChartDrawingTool('select');
@@ -1143,6 +1156,39 @@ let connectedWallet = null;
             if (status) status.textContent = message;
         }
 
+        function syncLiveChartFullscreenButton() {
+            const host = liveMarketDrawingHost;
+            if (!host) return;
+            let button = host.querySelector('.live-market-chart-fullscreen-toggle');
+            if (!button) {
+                button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'live-market-chart-fullscreen-toggle';
+                button.addEventListener('click', () => void toggleLiveChartFullscreen());
+                host.append(button);
+            }
+            const isFullscreen = document.fullscreenElement === host;
+            button.textContent = isFullscreen ? 'Exit full screen' : 'Full screen';
+            button.setAttribute('aria-label', isFullscreen ? 'Exit fullscreen chart' : 'Open chart fullscreen');
+            button.setAttribute('aria-pressed', String(isFullscreen));
+        }
+
+        async function toggleLiveChartFullscreen() {
+            const host = liveMarketDrawingHost;
+            if (!host) return;
+            try {
+                if (document.fullscreenElement === host) {
+                    await document.exitFullscreen();
+                } else if (typeof host.requestFullscreen === 'function') {
+                    await host.requestFullscreen();
+                } else {
+                    chartDrawingStatus('Fullscreen is not supported by this browser.');
+                }
+            } catch (error) {
+                chartDrawingStatus(error.message || 'Unable to open the fullscreen chart.');
+            }
+        }
+
         function selectChartDrawingTool(tool) {
             const supportedTools = ['trendline', 'horizontal', 'vertical', 'rectangle', 'measure', 'fib'];
             activeChartDrawingTool = supportedTools.includes(tool) ? tool : null;
@@ -1373,6 +1419,7 @@ let connectedWallet = null;
                 'aria-hidden': 'true'
             });
             host.append(liveMarketDrawingSvg);
+            syncLiveChartFullscreenButton();
             liveMarketDrawingsStorageKey = chartDrawingStorageKey(source, pair, timeframe);
             liveMarketDrawings = [];
             liveMarketDrawingAnchor = null;
@@ -1485,6 +1532,11 @@ let connectedWallet = null;
                 },
                 crosshair: { mode: LightweightCharts.CrosshairMode?.Normal ?? 0 }
             };
+        }
+
+        function fitLiveMarketChartContent() {
+            liveMarketChart.timeScale().fitContent();
+            liveMarketChart.priceScale('right').applyOptions({ autoScale: false });
         }
 
         function formatChartTimeInNewYork(time) {
@@ -1748,7 +1800,7 @@ let connectedWallet = null;
                     liveMarketLastCandle = { ...data.candles[data.candles.length - 1] };
                     forexChartStats = data.stats;
                     refreshChartIndicators();
-                    liveMarketChart.timeScale().fitContent();
+                    fitLiveMarketChartContent();
                     renderChartTradeOverlays(displayedOpenTrades);
                     liveMarketChartHistoryFailed = false;
                     liveMarketChartStatus.remove();
@@ -1802,7 +1854,7 @@ let connectedWallet = null;
                 liveMarketFirstCandleTime = candles[0].time;
                 liveMarketLastCandle = { ...candles[candles.length - 1] };
                 refreshChartIndicators();
-                liveMarketChart.timeScale().fitContent();
+                fitLiveMarketChartContent();
                 renderChartTradeOverlays(displayedOpenTrades);
                 liveMarketChartStatus.remove();
                 liveMarketChartStatus = null;

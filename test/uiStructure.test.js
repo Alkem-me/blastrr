@@ -644,6 +644,25 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
   assert.match(appJs, /function renderActiveChartIndicators/);
 });
 
+test('price scale stays manually positioned after fitting chart history', () => {
+  const fitChartFunction = appJs.match(/function fitLiveMarketChartContent\(\) \{[\s\S]*?\n        \}/)?.[0];
+  assert.ok(fitChartFunction);
+  assert.match(fitChartFunction, /liveMarketChart\.timeScale\(\)\.fitContent\(\)/);
+  assert.match(fitChartFunction, /liveMarketChart\.priceScale\('right'\)\.applyOptions\(\{ autoScale: false \}\)/);
+  assert.equal((appJs.match(/fitLiveMarketChartContent\(\);/g) || []).length, 2);
+});
+
+test('chart toolbar opens a chart-only fullscreen view with an exit control', () => {
+  assert.match(appHtml, /data-chart-drawing-action="fullscreen" aria-label="Open chart fullscreen">Full screen<\/button>/);
+  assert.match(appJs, /actionButton\?\.dataset\.chartDrawingAction === 'fullscreen'[\s\S]*?toggleLiveChartFullscreen\(\)/);
+  assert.match(appJs, /async function toggleLiveChartFullscreen\(\)/);
+  assert.match(appJs, /await host\.requestFullscreen\(\)/);
+  assert.match(appJs, /await document\.exitFullscreen\(\)/);
+  assert.match(appJs, /live-market-chart-fullscreen-toggle/);
+  assert.match(appJs, /document\.addEventListener\('fullscreenchange'/);
+  assert.match(appCss, /\.live-market-chart-host:fullscreen \{[^}]*width: 100vw; height: 100vh/);
+});
+
 test('open positions show margin and notional separately and refresh PnL with live quotes', () => {
   assert.match(appHtml, /<th>Margin \/ Notional \(\$\)<\/th>/);
   assert.match(appJs, /const notional = isForex\s+\? units \* Number\(trd\.entry_price\) \* quoteToUsdRate\s+: units \* Number\(trd\.entry_price\)/);

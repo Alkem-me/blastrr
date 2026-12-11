@@ -113,6 +113,7 @@ test('open trade entry labels show only live PnL with color on the value text', 
   assert.match(appJs, /text\.classList\.add\('live-market-trade-pnl'\)/);
   assert.match(appJs, /labelPnl > 0\) text\.classList\.add\('is-positive'\)/);
   assert.match(appJs, /labelPnl < 0\) text\.classList\.add\('is-negative'\)/);
+  assert.match(appCss, /\.live-market-trade-label \.live-market-trade-pnl \{ font-size: 11px; font-weight: 800; \}/);
   assert.match(appCss, /\.live-market-trade-label \.live-market-trade-pnl\.is-positive \{ fill: #34d399; \}/);
   assert.match(appCss, /\.live-market-trade-label \.live-market-trade-pnl\.is-negative \{ fill: #ef4444; \}/);
 });
