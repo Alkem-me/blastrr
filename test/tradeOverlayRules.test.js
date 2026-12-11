@@ -6,7 +6,8 @@ const {
   buildTradeUpdatePayload,
   createTradeOverlayCloseState,
   findOpenTradeForOverlay,
-  formatTradeOverlayPriceLabel
+  formatTradeOverlayPriceLabel,
+  mirrorTradeProtectionPrices
 } = require('../public/js/tradeOverlayRules');
 const appHtml = fs.readFileSync('public/app.html', 'utf8');
 const appJs = fs.readFileSync('public/js/app.js', 'utf8');
@@ -50,6 +51,12 @@ test('removing a chart protection level clears only the selected SL or TP', () =
   });
   assert.throws(() => buildTradeLevelRemovalPayload('', 'sl'), /invalid/i);
   assert.throws(() => buildTradeLevelRemovalPayload('trade-3', 'entry'), /invalid/i);
+});
+
+test('switching a price-based limit side mirrors SL and TP around the entry', () => {
+  assert.deepEqual(mirrorTradeProtectionPrices(100, 95, 110), { sl: 105, tp: 90 });
+  assert.deepEqual(mirrorTradeProtectionPrices(1.25, null, 1.3), { sl: null, tp: 1.2 });
+  assert.throws(() => mirrorTradeProtectionPrices(100, 250, null), /cannot be mirrored/i);
 });
 
 test('trade chart edits reject invalid identities, fields, and prices', () => {

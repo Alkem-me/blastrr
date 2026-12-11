@@ -134,12 +134,33 @@
         return { trade_id: tradeId, sl_tp_mode: 'price', [field]: null };
     }
 
+    function mirrorTradeProtectionPrices(entryPrice, sl, tp) {
+        const entry = Number(entryPrice);
+        if (!Number.isFinite(entry) || entry <= 0) {
+            throw new Error('Trade entry price is invalid.');
+        }
+        const mirror = value => {
+            if (value == null || value === '') return null;
+            const price = Number(value);
+            if (!Number.isFinite(price) || price <= 0) {
+                throw new Error('Trade protection price is invalid.');
+            }
+            const mirroredPrice = 2 * entry - price;
+            if (!Number.isFinite(mirroredPrice) || mirroredPrice <= 0) {
+                throw new Error('Trade protection price cannot be mirrored to a positive trigger.');
+            }
+            return mirroredPrice;
+        };
+        return { sl: mirror(sl), tp: mirror(tp) };
+    }
+
     return {
         buildTradeUpdatePayload,
         buildTradeLevelRemovalPayload,
         createTradeOverlayCloseState,
         findOpenTradeForOverlay,
         formatTradeOverlayPriceLabel,
-        layoutTradeOverlayLabelPositions
+        layoutTradeOverlayLabelPositions,
+        mirrorTradeProtectionPrices
     };
 });
