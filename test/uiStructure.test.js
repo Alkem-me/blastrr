@@ -602,6 +602,7 @@ test('trade entry uses metric cards, defaults to spot leverage, and scales the c
   assert.match(appJs, /orderMetrics\.classList\.toggle\('is-leveraged', Number\(val\) > 1\)/);
   assert.doesNotMatch(appHtml, /id="tradingview-widget-container"[^>]*style=/);
   assert.match(appCss, /\.live-market-chart-host \{[^}]*height: clamp\(/);
+  assert.match(appCss, /#tradeView \.live-market-chart-host \{[^}]*height: clamp\(400px, calc\(100dvh - 250px\), 900px\)/);
   assert.match(appCss, /main \{[^}]*max-width: 1920px/);
   assert.match(appJs, /liquidation-price-label/);
 });
