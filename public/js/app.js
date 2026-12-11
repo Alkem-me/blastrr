@@ -1965,47 +1965,65 @@ let connectedWallet = null;
         }
 
         function getTradeOverlayCloseFocusTarget(element) {
+            const overlayControl = element?.closest?.('[data-trade-overlay-focus]');
+            if (overlayControl) {
+                return {
+                    tradeId: overlayControl.dataset.tradeId,
+                    target: overlayControl.dataset.tradeOverlayFocus
+                };
+            }
             const closeTarget = element?.closest?.('[data-close-trade-id]');
             if (closeTarget) return { tradeId: closeTarget.dataset.closeTradeId, target: 'close' };
             const entryTarget = element?.closest?.('[data-close-trade-entry-id]');
             if (entryTarget) return { tradeId: entryTarget.dataset.closeTradeEntryId, target: 'entry' };
+            const levelTarget = element?.closest?.('[data-trade-id][data-trade-field]');
+            if (levelTarget && ['sl', 'tp'].includes(levelTarget.dataset.tradeField)) {
+                return { tradeId: levelTarget.dataset.tradeId, target: `level-${levelTarget.dataset.tradeField}` };
+            }
             return null;
         }
 
-        function createTradeOverlayLine(trade, field, price, caption, color, plotWidth, plotHeight, occupiedLabels, draggable = false) {
+        function createTradeOverlayLine(trade, field, price, caption, color, plotWidth, plotHeight, occupiedLabels, draggable = false, labelYOverride = null, labelPnl = null) {
             const value = Number(price);
             if (!Number.isFinite(value) || value <= 0) return;
             let y = liveMarketCandleSeries.priceToCoordinate(value);
             if (!Number.isFinite(y) || y < 0 || y > plotHeight) return;
-            const showCloseControl = field === 'entry' && trade.status === 'OPEN' && trade.id != null && !trade.isDraft;
-            const tradeId = showCloseControl ? String(trade.id) : null;
+            const showTradeControl = trade.status === 'OPEN' && trade.id != null && !trade.isDraft &&
+                ['entry', 'sl', 'tp'].includes(field);
+            const showCloseControl = showTradeControl && field === 'entry';
+            const showLevelRemovalControl = showTradeControl && ['sl', 'tp'].includes(field);
+            const tradeId = showTradeControl ? String(trade.id) : null;
             const line = createChartDrawingSvgElement('line', {
                 x1: 0,
                 x2: plotWidth,
                 y1: y,
                 y2: y,
-                class: `live-market-trade-line${showCloseControl ? ' is-closeable-entry' : ''}`,
+                class: `live-market-trade-line${showCloseControl ? ' is-closeable-entry' : ''}${showLevelRemovalControl ? ' is-actionable-level' : ''}`,
                 stroke: color,
                 'stroke-dasharray': trade.isDraft || trade.status === 'PENDING' ? '6 4' : '3 3'
             });
-            if (showCloseControl) line.dataset.closeTradeHoverId = tradeId;
+            if (showTradeControl) line.dataset.closeTradeHoverId = tradeId;
             liveMarketTradeSvg.append(line);
-            let labelY = Math.max(12, Math.min(plotHeight - 12, y));
-            for (let attempt = 0; attempt < 8 && occupiedLabels.some(previous => Math.abs(previous - labelY) < 21); attempt += 1) {
-                labelY = labelY > plotHeight / 2 ? labelY - 21 : labelY + 21;
-                labelY = Math.max(12, Math.min(plotHeight - 12, labelY));
+            let labelY = Number.isFinite(labelYOverride)
+                ? labelYOverride
+                : Math.max(12, Math.min(plotHeight - 12, y));
+            if (!Number.isFinite(labelYOverride)) {
+                for (let attempt = 0; attempt < 8 && occupiedLabels.some(previous => Math.abs(previous - labelY) < 21); attempt += 1) {
+                    labelY = labelY > plotHeight / 2 ? labelY - 21 : labelY + 21;
+                    labelY = Math.max(12, Math.min(plotHeight - 12, labelY));
+                }
             }
             occupiedLabels.push(labelY);
             const labelX = Math.max(6, plotWidth - 184);
-            const closeControlActive = showCloseControl && tradeOverlayCloseState.shouldShow(tradeId);
+            const closeControlActive = showTradeControl && tradeOverlayCloseState.shouldShow(tradeId);
             const group = createChartDrawingSvgElement('g', {
-                class: `live-market-trade-label${field === 'entry' ? ' is-entry' : ''}${trade.isDraft ? ' is-draft' : ''}${closeControlActive ? ' is-close-control-active' : ''}`,
+                class: `live-market-trade-label${field === 'entry' ? ' is-entry' : ''}${showLevelRemovalControl ? ' is-actionable-level' : ''}${trade.isDraft ? ' is-draft' : ''}${closeControlActive ? ' is-close-control-active' : ''}`,
                 transform: `translate(${labelX}, ${labelY - 10})`
             });
             if (draggable) {
                 group.dataset.tradeId = String(trade.id);
                 group.dataset.tradeField = field;
-                group.setAttribute('role', 'button');
+                group.setAttribute('role', showLevelRemovalControl ? 'group' : 'button');
                 group.setAttribute('tabindex', '0');
                 group.setAttribute('aria-label', `Drag to edit ${caption} price ${chartTradeOverlayPriceLabel(value)}`);
             } else if (showCloseControl) {
@@ -2014,6 +2032,12 @@ let connectedWallet = null;
                 group.setAttribute('aria-label', `${trade.side === 'BUY' ? 'Long' : 'Short'} trade entry; focus to reveal Close trade.`);
                 group.dataset.closeTradeEntryId = tradeId;
                 group.dataset.closeTradeHoverId = tradeId;
+            }
+            if (showTradeControl) {
+                group.dataset.tradeId = tradeId;
+                group.dataset.closeTradeHoverId = tradeId;
+                if (field === 'entry') group.dataset.tradeOverlayFocus = 'entry';
+                else group.dataset.tradeOverlayFocus = `level-${field}`;
             }
             const rect = createChartDrawingSvgElement('rect', {
                 x: 0,
@@ -2030,21 +2054,37 @@ let connectedWallet = null;
                 fill: color
             });
             const text = createChartDrawingSvgElement('text', { x: 17, y: 13.5 });
-            text.textContent = `${caption} · ${chartTradeOverlayPriceLabel(value)}`;
+            const showPnlOnly = field === 'entry' && showCloseControl;
+            if (showPnlOnly) {
+                text.classList.add('live-market-trade-pnl');
+                if (Number.isFinite(labelPnl) && labelPnl > 0) text.classList.add('is-positive');
+                else if (Number.isFinite(labelPnl) && labelPnl < 0) text.classList.add('is-negative');
+                text.textContent = caption;
+            } else {
+                text.textContent = `${caption} · ${chartTradeOverlayPriceLabel(value)}`;
+            }
             group.append(rect, handle, text);
             const title = createChartDrawingSvgElement('title');
             title.textContent = draggable ? 'Drag to change this trade level' : caption;
             group.append(title);
-            if (showCloseControl) {
+            if (showTradeControl) {
+                const controlLabel = showCloseControl ? 'Close trade' : `Remove ${field.toUpperCase()}`;
                 const closeControl = createChartDrawingSvgElement('g', {
                     class: 'live-market-trade-close-control',
                     transform: labelX >= 94 ? 'translate(-88, 0)' : `translate(0, ${labelY > plotHeight - 42 ? -22 : 22})`,
                     role: 'button',
                     tabindex: '0',
-                    'aria-label': `Close ${trade.side === 'BUY' ? 'long' : 'short'} trade`,
-                    'data-close-trade-id': tradeId,
+                    'aria-label': showCloseControl
+                        ? `Close ${trade.side === 'BUY' ? 'long' : 'short'} trade`
+                        : `Remove ${field === 'sl' ? 'stop loss' : 'take profit'} from trade`,
                     'data-close-trade-hover-id': tradeId
                 });
+                if (showCloseControl) closeControl.dataset.closeTradeId = tradeId;
+                else {
+                    closeControl.dataset.removeTradeLevel = field;
+                    closeControl.dataset.tradeId = tradeId;
+                    closeControl.dataset.tradeOverlayFocus = `remove-${field}`;
+                }
                 closeControl.append(
                     createChartDrawingSvgElement('rect', {
                         x: 0,
@@ -2059,7 +2099,7 @@ let connectedWallet = null;
                         'text-anchor': 'middle'
                     })
                 );
-                closeControl.lastChild.textContent = 'Close trade';
+                closeControl.lastChild.textContent = controlLabel;
                 group.append(closeControl);
             }
             liveMarketTradeSvg.append(group);
@@ -2070,6 +2110,45 @@ let connectedWallet = null;
             if (!trade) return;
             const currentPrice = marketQuotesBySymbol.get(trade.symbol)?.price ?? trade.current_price ?? trade.entry_price;
             void closeTrade(String(trade.id), currentPrice);
+        }
+
+        async function removeTradeProtectionFromOverlay(tradeId, field) {
+            const trade = TradeOverlayRules.findOpenTradeForOverlay(displayedOpenTrades, tradeId);
+            if (!trade || !['sl', 'tp'].includes(field) || trade[field] == null || tradeUpdateInProgress) return;
+            const updates = TradeOverlayRules.buildTradeLevelRemovalPayload(String(trade.id), field);
+            tradeUpdateInProgress = true;
+            setTradeFeedback(`Removing ${field.toUpperCase()}…`);
+            try {
+                const response = await walletFetch('/api/trades/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(updates)
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data?.error || `Unable to remove ${field.toUpperCase()} (HTTP ${response.status}).`);
+                await loadOpenTrades(selectedAccountId);
+                const failedCopies = (data.copy_results || []).filter(result => !result.success);
+                if (failedCopies.length) {
+                    failedCopies.forEach(result => {
+                        if (result.action_id) notifiedCopyActionFailures.add(`${result.account_id}:${result.action_id}`);
+                    });
+                    setCopyActionFeedback(
+                        `${field.toUpperCase()} removed; ${failedCopies.length} follower update(s) failed: ${failedCopies.map(result => `${result.account_id}: ${result.error}`).join(' ')}`,
+                        failedCopies
+                    );
+                } else if (data.copy_error) {
+                    setTradeFeedback(`${field.toUpperCase()} removed. ${data.copy_error}`);
+                } else {
+                    setTradeFeedback(`${field.toUpperCase()} removed.`);
+                }
+            } catch (error) {
+                setTradeFeedback(error.message || `Unable to remove ${field.toUpperCase()}.`);
+                await loadOpenTrades(selectedAccountId).catch(refreshError => {
+                    console.warn('Unable to refresh trades after a failed protection update:', refreshError);
+                });
+            } finally {
+                tradeUpdateInProgress = false;
+            }
         }
 
         async function commitChartTradeDrag() {
@@ -2150,7 +2229,7 @@ let connectedWallet = null;
         function setupLiveChartTradeOverlays(host) {
             liveMarketTradeSvg = createChartDrawingSvgElement('svg', {
                 class: 'live-market-chart-trade-overlays',
-                'aria-label': 'Trade levels. Hover or focus an open entry to reveal Close trade. Drag stop loss, take profit, or pending limit entry to edit.'
+                'aria-label': 'Trade levels. Hover or focus an open trade level to reveal trade actions. Drag stop loss, take profit, or pending limit entry to edit.'
             });
             host.append(liveMarketTradeSvg);
             liveMarketTradeSvg.addEventListener('pointerover', event => {
@@ -2168,7 +2247,9 @@ let connectedWallet = null;
             }
             liveMarketTradeSvg.addEventListener('focusin', event => {
                 const target = getTradeOverlayCloseFocusTarget(event.target);
-                if (target) tradeOverlayCloseState.focus(target.tradeId, target.target);
+                if (target && tradeOverlayCloseState.focus(target.tradeId, target.target)) {
+                    renderChartTradeOverlays(displayedOpenTrades);
+                }
             });
             liveMarketTradeSvg.addEventListener('focusout', event => {
                 if (renderingTradeOverlays || !liveMarketTradeSvg.contains(event.target)) return;
@@ -2178,7 +2259,8 @@ let connectedWallet = null;
             });
             liveMarketTradeSvg.addEventListener('pointerdown', event => {
                 const closeTarget = event.target.closest?.('[data-close-trade-id]');
-                if (closeTarget) {
+                const removeLevelTarget = event.target.closest?.('[data-remove-trade-level]');
+                if (closeTarget || removeLevelTarget) {
                     event.preventDefault();
                     event.stopPropagation();
                     return;
@@ -2210,10 +2292,15 @@ let connectedWallet = null;
             });
             liveMarketTradeSvg.addEventListener('click', event => {
                 const closeTarget = event.target.closest?.('[data-close-trade-id]');
-                if (!closeTarget) return;
+                const removeLevelTarget = event.target.closest?.('[data-remove-trade-level]');
+                if (!closeTarget && !removeLevelTarget) return;
                 event.preventDefault();
                 event.stopPropagation();
-                closeTradeFromOverlay(closeTarget.dataset.closeTradeId);
+                if (closeTarget) closeTradeFromOverlay(closeTarget.dataset.closeTradeId);
+                else void removeTradeProtectionFromOverlay(
+                    removeLevelTarget.dataset.tradeId,
+                    removeLevelTarget.dataset.removeTradeLevel
+                );
             });
             liveMarketTradeSvg.addEventListener('pointermove', event => {
                 if (!liveMarketTradeDrag || liveMarketTradeDrag.pointerId !== event.pointerId) return;
@@ -2236,12 +2323,18 @@ let connectedWallet = null;
             });
             liveMarketTradeSvg.addEventListener('keydown', event => {
                 const closeTarget = event.target.closest?.('[data-close-trade-id]');
-                if (closeTarget && ['Enter', ' '].includes(event.key)) {
+                const removeLevelTarget = event.target.closest?.('[data-remove-trade-level]');
+                if ((closeTarget || removeLevelTarget) && ['Enter', ' '].includes(event.key)) {
                     event.preventDefault();
                     event.stopPropagation();
-                    closeTradeFromOverlay(closeTarget.dataset.closeTradeId);
+                    if (closeTarget) closeTradeFromOverlay(closeTarget.dataset.closeTradeId);
+                    else void removeTradeProtectionFromOverlay(
+                        removeLevelTarget.dataset.tradeId,
+                        removeLevelTarget.dataset.removeTradeLevel
+                    );
                     return;
                 }
+                if (removeLevelTarget) return;
                 const target = event.target.closest?.('[data-trade-id][data-trade-field]');
                 if (!target || !['ArrowUp', 'ArrowDown'].includes(event.key) || tradeUpdateInProgress) return;
                 const tradeId = target.dataset.tradeId;
@@ -2339,17 +2432,34 @@ let connectedWallet = null;
                     const activePnl = isPending ? null : tradeOverlayPnlAtPrice(overlayTrade, marketPrice);
                     const entryCaption = isPending
                         ? `${overlayTrade.isDraft ? 'PREVIEW' : 'LIMIT'} ${isLong ? 'BUY' : 'SELL'}`
-                        : `${isLong ? 'LONG' : 'SHORT'} ${formatTradeOverlayPnl(activePnl)}`;
+                        : activePnl == null ? '—' : formatTradeOverlayPnl(activePnl);
+                    const entryField = isPending ? 'trigger_price' : 'entry';
+                    const tradeLevels = [
+                        { field: entryField, price: entry },
+                        { field: 'sl', price: Number(overlayTrade.sl) },
+                        { field: 'tp', price: Number(overlayTrade.tp) }
+                    ].map(level => ({
+                        field: level.field,
+                        y: liveMarketCandleSeries.priceToCoordinate(level.price)
+                    })).filter(level => Number.isFinite(level.y) && level.y >= 0 && level.y <= plotHeight);
+                    const labelPositions = TradeOverlayRules.layoutTradeOverlayLabelPositions(
+                        tradeLevels,
+                        overlayTrade.side,
+                        plotHeight,
+                        occupiedLabels
+                    );
                     createTradeOverlayLine(
                         overlayTrade,
-                        isPending ? 'trigger_price' : 'entry',
+                        entryField,
                         entry,
                         entryCaption,
                         isPending ? '#60a5fa' : (isLong ? LIVE_CHART_THEME.up : LIVE_CHART_THEME.down),
                         plotWidth,
                         plotHeight,
                         occupiedLabels,
-                        isPending
+                        isPending,
+                        labelPositions[entryField],
+                        activePnl
                     );
                     for (const [field, color, caption] of [
                         ['sl', LIVE_CHART_THEME.down, 'SL'],
@@ -2367,7 +2477,8 @@ let connectedWallet = null;
                             plotWidth,
                             plotHeight,
                             occupiedLabels,
-                            true
+                            true,
+                            labelPositions[field]
                         );
                     }
 
@@ -2401,6 +2512,20 @@ let connectedWallet = null;
                 if (draft) {
                     const draftMarketPrice = Number(marketQuotesBySymbol.get(draft.symbol)?.price ?? draft.trigger_price);
                     const entryPnl = tradeOverlayPnlAtPrice(draft, draftMarketPrice);
+                    const draftLevels = [
+                        { field: 'trigger_price', price: Number(draft.trigger_price) },
+                        { field: 'sl', price: Number(draft.sl) },
+                        { field: 'tp', price: Number(draft.tp) }
+                    ].map(level => ({
+                        field: level.field,
+                        y: liveMarketCandleSeries.priceToCoordinate(level.price)
+                    })).filter(level => Number.isFinite(level.y) && level.y >= 0 && level.y <= plotHeight);
+                    const draftLabelPositions = TradeOverlayRules.layoutTradeOverlayLabelPositions(
+                        draftLevels,
+                        draft.side,
+                        plotHeight,
+                        occupiedLabels
+                    );
                     createTradeOverlayLine(
                         draft,
                         'trigger_price',
@@ -2410,7 +2535,8 @@ let connectedWallet = null;
                         plotWidth,
                         plotHeight,
                         occupiedLabels,
-                        true
+                        true,
+                        draftLabelPositions.trigger_price
                     );
                     for (const [field, color, caption] of [
                         ['sl', LIVE_CHART_THEME.down, 'SL'],
@@ -2426,7 +2552,8 @@ let connectedWallet = null;
                             plotWidth,
                             plotHeight,
                             occupiedLabels,
-                            true
+                            true,
+                            draftLabelPositions[field]
                         );
                     }
                 }
@@ -2434,9 +2561,10 @@ let connectedWallet = null;
                 if (focusTarget) {
                     const selector = focusTarget.target === 'close'
                         ? '[data-close-trade-id]'
-                        : '[data-close-trade-entry-id]';
+                        : '[data-trade-overlay-focus]';
                     const target = Array.from(liveMarketTradeSvg.querySelectorAll(selector)).find(element =>
-                        (focusTarget.target === 'close' ? element.dataset.closeTradeId : element.dataset.closeTradeEntryId) === focusTarget.tradeId
+                        (focusTarget.target === 'close' ? element.dataset.closeTradeId : element.dataset.tradeId) === focusTarget.tradeId &&
+                        (focusTarget.target === 'close' || element.dataset.tradeOverlayFocus === focusTarget.target)
                     );
                     if (target) target.focus({ preventScroll: true });
                     else tradeOverlayCloseState.clearFocus();
@@ -3173,7 +3301,7 @@ let connectedWallet = null;
                 calculateMetrics();
                 return;
             }
-            const balance = Math.max(0, Number(activeAccount.current_balance) || 0);
+            const balance = Math.floor(Math.max(0, Number(activeAccount.current_balance) || 0));
             const selectedMarket = marketsData.find(market => market.symbol === document.getElementById('order-symbol')?.value);
             let size = balance * percent / 100;
             if (selectedMarket?.asset_class === 'FOREX') {
@@ -3190,6 +3318,8 @@ let connectedWallet = null;
                     setTradeFeedback('The selected balance is below the minimum 0.01 Forex lot at the current price.');
                     return;
                 }
+            } else {
+                size = Math.floor(size);
             }
             input.value = size.toFixed(2);
             calculateMetrics();

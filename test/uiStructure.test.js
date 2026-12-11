@@ -120,6 +120,37 @@ test('balance sizing converts Forex margin to lots without rounding above availa
   assert.match(feedback[0], /below the minimum 0\.01 Forex lot/);
 });
 
+test('balance percentage sizing ignores cents and selects whole-dollar crypto margins', () => {
+  const marginPercentFunction = appJs.match(/function setOrderSizeFromMarginPercent\(value\) \{[\s\S]*?\n        \}/)?.[0];
+  const balanceShortcutFunction = appJs.match(/function setOrderSizeFromBalance\(percentage\) \{[\s\S]*?\n        \}/)?.[0];
+  assert.ok(marginPercentFunction && balanceShortcutFunction);
+
+  const sizeInput = { value: '' };
+  const context = {
+    activeAccount: { current_balance: 1234.99 },
+    document: {
+      getElementById(id) {
+        return {
+          'order-size-usd': sizeInput,
+          'order-symbol': { value: 'BTCUSDT' },
+          'order-price': { value: '50000' }
+        }[id] || null;
+      }
+    },
+    marketsData: [{ symbol: 'BTCUSDT', asset_class: 'CRYPTO' }],
+    calculateMetrics: () => {},
+    setTradeFeedback: () => {}
+  };
+  vm.runInNewContext(`${marginPercentFunction}\n${balanceShortcutFunction}\nsetOrderSizeFromBalance(100);`, context);
+  assert.equal(sizeInput.value, '1234.00');
+
+  vm.runInNewContext('setOrderSizeFromMarginPercent(50);', context);
+  assert.equal(sizeInput.value, '617.00');
+
+  vm.runInNewContext('setOrderSizeFromBalance(25);', context);
+  assert.equal(sizeInput.value, '308.00');
+});
+
 test('documentation hub is searchable, structured, and linked from the main entry points', () => {
   assert.match(landingHtml, /<a href="docs\.html">Docs<\/a>/);
   assert.match(appHtml, /<a class="nav-tab"[^>]*href="docs\.html">Docs<\/a>/);

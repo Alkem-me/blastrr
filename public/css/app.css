@@ -895,15 +895,19 @@
         .live-market-trade-line { stroke-width: 1.5; stroke-dasharray: 6 4; opacity: 0.86; vector-effect: non-scaling-stroke; }
         .live-market-trade-line.is-closeable-entry { pointer-events: stroke; cursor: pointer; }
         .live-market-trade-line.is-closeable-entry:hover + .live-market-trade-label.is-entry .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
+        .live-market-trade-line.is-actionable-level { pointer-events: stroke; cursor: pointer; }
+        .live-market-trade-line.is-actionable-level:hover + .live-market-trade-label .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
         .live-market-trade-label { pointer-events: auto; cursor: ns-resize; touch-action: none; }
         .live-market-trade-label rect { fill: rgba(8, 12, 16, 0.94); stroke-width: 1; }
         .live-market-trade-label text { fill: #f3f4f6; font: 600 10px Inter, sans-serif; font-variant-numeric: tabular-nums; }
+        .live-market-trade-label .live-market-trade-pnl.is-positive { fill: #34d399; }
+        .live-market-trade-label .live-market-trade-pnl.is-negative { fill: #ef4444; }
         .live-market-trade-label circle { stroke: #080c10; stroke-width: 2; }
         .live-market-trade-label:focus-visible rect { stroke-width: 2.5; }
         .live-market-trade-label.is-entry { cursor: default; }
         .live-market-trade-close-control { visibility: hidden; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity 120ms ease; }
-        .live-market-trade-label.is-entry:hover .live-market-trade-close-control,
-        .live-market-trade-label.is-entry:focus-within .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
+        .live-market-trade-label:hover .live-market-trade-close-control,
+        .live-market-trade-label:focus-within .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
         .live-market-trade-label.is-close-control-active .live-market-trade-close-control { visibility: visible; opacity: 1; pointer-events: auto; }
         .live-market-trade-close-control rect { fill: rgba(91, 28, 36, 0.96); stroke: #f87171; stroke-width: 1; }
         .live-market-trade-close-control text { fill: #fee2e2; font: 700 9px Inter, sans-serif; }

@@ -25,8 +25,17 @@
             },
             focus(tradeId, target) {
                 const normalizedId = normalizeTradeId(tradeId);
-                if (!normalizedId || !['entry', 'close'].includes(target)) return;
+                if (!normalizedId || ![
+                    'entry',
+                    'close',
+                    'level-sl',
+                    'level-tp',
+                    'remove-sl',
+                    'remove-tp'
+                ].includes(target)) return;
+                if (focusedTarget?.tradeId === normalizedId && focusedTarget.target === target) return false;
                 focusedTarget = { tradeId: normalizedId, target };
+                return true;
             },
             clearFocus() {
                 focusedTarget = null;
@@ -65,6 +74,48 @@
         return Number(price).toLocaleString(locale, options);
     }
 
+    function layoutTradeOverlayLabelPositions(levels, side, plotHeight, occupiedLabels = []) {
+        const order = String(side).toUpperCase() === 'BUY'
+            ? { tp: 0, entry: 1, trigger_price: 1, sl: 2 }
+            : { sl: 0, entry: 1, trigger_price: 1, tp: 2 };
+        const visibleLevels = (Array.isArray(levels) ? levels : [])
+            .filter(level => level && level.y != null &&
+                Number.isFinite(Number(level.y)) &&
+                Object.prototype.hasOwnProperty.call(order, level.field))
+            .sort((left, right) => order[left.field] - order[right.field]);
+        if (!visibleLevels.length) return {};
+
+        const minY = 12;
+        const maxY = Math.max(minY, Number(plotHeight) - 12);
+        const spacing = 21;
+        const positions = visibleLevels.map(level => Math.max(minY, Math.min(maxY, Number(level.y))));
+        for (let index = 1; index < positions.length; index += 1) {
+            positions[index] = Math.max(positions[index], positions[index - 1] + spacing);
+        }
+        const overflow = positions[positions.length - 1] - maxY;
+        if (overflow > 0) {
+            for (let index = 0; index < positions.length; index += 1) positions[index] -= overflow;
+        }
+        for (let index = positions.length - 2; index >= 0; index -= 1) {
+            positions[index] = Math.min(positions[index], positions[index + 1] - spacing);
+        }
+
+        const offsets = [0];
+        for (let distance = spacing; distance <= maxY - minY; distance += spacing) {
+            offsets.push(-distance, distance);
+        }
+        const offset = offsets.find(candidate =>
+            positions.every(position => position + candidate >= minY && position + candidate <= maxY) &&
+            positions.every(position => !occupiedLabels.some(occupied =>
+                Math.abs(position + candidate - occupied) < spacing
+            ))
+        ) || 0;
+        return Object.fromEntries(visibleLevels.map((level, index) => [
+            level.field,
+            positions[index] + offset
+        ]));
+    }
+
     function buildTradeUpdatePayload(tradeId, field, price) {
         const value = Number(price);
         if (typeof tradeId !== 'string' || !tradeId ||
@@ -76,10 +127,19 @@
         return { trade_id: tradeId, sl_tp_mode: 'price', [field]: value };
     }
 
+    function buildTradeLevelRemovalPayload(tradeId, field) {
+        if (typeof tradeId !== 'string' || !tradeId || !['sl', 'tp'].includes(field)) {
+            throw new Error('Trade ID or protection level is invalid.');
+        }
+        return { trade_id: tradeId, sl_tp_mode: 'price', [field]: null };
+    }
+
     return {
         buildTradeUpdatePayload,
+        buildTradeLevelRemovalPayload,
         createTradeOverlayCloseState,
         findOpenTradeForOverlay,
-        formatTradeOverlayPriceLabel
+        formatTradeOverlayPriceLabel,
+        layoutTradeOverlayLabelPositions
     };
 });

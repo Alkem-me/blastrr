@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {
+  buildTradeLevelRemovalPayload,
   buildTradeUpdatePayload,
   createTradeOverlayCloseState,
   findOpenTradeForOverlay,
@@ -34,6 +35,21 @@ test('dragging a protection level switches to explicit price mode', () => {
     sl_tp_mode: 'price',
     tp: 106
   });
+});
+
+test('removing a chart protection level clears only the selected SL or TP', () => {
+  assert.deepEqual(buildTradeLevelRemovalPayload('trade-3', 'sl'), {
+    trade_id: 'trade-3',
+    sl_tp_mode: 'price',
+    sl: null
+  });
+  assert.deepEqual(buildTradeLevelRemovalPayload('trade-3', 'tp'), {
+    trade_id: 'trade-3',
+    sl_tp_mode: 'price',
+    tp: null
+  });
+  assert.throws(() => buildTradeLevelRemovalPayload('', 'sl'), /invalid/i);
+  assert.throws(() => buildTradeLevelRemovalPayload('trade-3', 'entry'), /invalid/i);
 });
 
 test('trade chart edits reject invalid identities, fields, and prices', () => {
@@ -76,8 +92,29 @@ test('entry overlay close action only resolves an open trade with the selected i
   assert.match(appJs, /tradeOverlayCloseState\.shouldShow\(tradeId\)/);
   assert.match(appJs, /target\.focus\(\{ preventScroll: true \}\)/);
   assert.match(appCss, /\.live-market-trade-label\.is-close-control-active \.live-market-trade-close-control/);
-  assert.match(appCss, /\.live-market-trade-label\.is-entry:hover \.live-market-trade-close-control/);
-  assert.match(appCss, /\.live-market-trade-label\.is-entry:focus-within \.live-market-trade-close-control/);
+  assert.match(appCss, /\.live-market-trade-label:hover \.live-market-trade-close-control/);
+});
+
+test('open SL and TP labels expose accessible remove actions and refresh the trade', () => {
+  assert.match(appJs, /function removeTradeProtectionFromOverlay\(tradeId, field\)/);
+  assert.match(appJs, /buildTradeLevelRemovalPayload\(String\(trade\.id\), field\)/);
+  assert.match(appJs, /data-remove-trade-level/);
+  assert.match(appJs, /removeTradeProtectionFromOverlay\(\s*removeLevelTarget\.dataset\.tradeId,\s*removeLevelTarget\.dataset\.removeTradeLevel/);
+  assert.match(appJs, /Remove \$\{field\.toUpperCase\(\)\}/);
+  assert.match(appJs, /data-trade-overlay-focus/);
+  assert.match(appJs, /liveMarketTradeSvg\.addEventListener\('keydown'/);
+  assert.match(appCss, /\.live-market-trade-line\.is-actionable-level:hover \+ \.live-market-trade-label/);
+  assert.match(appCss, /\.live-market-trade-label:focus-within \.live-market-trade-close-control/);
+});
+
+test('open trade entry labels show only live PnL with color on the value text', () => {
+  assert.match(appJs, /const entryCaption = isPending\s*\?[\s\S]*?: activePnl == null \? '—' : formatTradeOverlayPnl\(activePnl\)/);
+  assert.match(appJs, /const showPnlOnly = field === 'entry' && showCloseControl/);
+  assert.match(appJs, /text\.classList\.add\('live-market-trade-pnl'\)/);
+  assert.match(appJs, /labelPnl > 0\) text\.classList\.add\('is-positive'\)/);
+  assert.match(appJs, /labelPnl < 0\) text\.classList\.add\('is-negative'\)/);
+  assert.match(appCss, /\.live-market-trade-label \.live-market-trade-pnl\.is-positive \{ fill: #34d399; \}/);
+  assert.match(appCss, /\.live-market-trade-label \.live-market-trade-pnl\.is-negative \{ fill: #ef4444; \}/);
 });
 
 test('close control hover and keyboard focus persist across overlay refreshes', () => {
@@ -98,6 +135,8 @@ test('close control hover and keyboard focus persist across overlay refreshes', 
   state.reconcileOpenTrades([openTrade]);
   assert.deepEqual(state.getFocusedTarget(), { tradeId: openTrade.id, target: 'close' });
   assert.equal(state.shouldShow(openTrade.id), true);
+  assert.equal(state.focus(openTrade.id, 'remove-sl'), true);
+  assert.deepEqual(state.getFocusedTarget(), { tradeId: openTrade.id, target: 'remove-sl' });
   state.reconcileOpenTrades([{ id: openTrade.id, status: 'CLOSED' }]);
   assert.equal(state.getFocusedTarget(), null);
   assert.equal(state.shouldShow(openTrade.id), false);
