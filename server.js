@@ -6486,13 +6486,29 @@ function registerEducationQuizRoutes() {
         const question = getQuestion(questionId);
         if (!question) return callback(educationQuizError('The current quiz question is unavailable.'));
         db.get(
-          `SELECT option_order_json, started_at
+          `SELECT option_order_json, started_at, selected_answer, timed_out, submitted_at
            FROM education_quiz_answers
-           WHERE attempt_id = ? AND question_position = ? AND selected_answer IS NULL AND timed_out = 0`,
+           WHERE attempt_id = ? AND question_position = ?`,
           [attempt.id, position],
           (answerErr, answer) => {
             if (answerErr) return callback(answerErr);
             if (!answer) return callback(educationQuizError('The current quiz question is unavailable.'));
+            const commonAttempt = {
+              id: attempt.id,
+              status: 'IN_PROGRESS',
+              question_position: position,
+              current_position: position + 1,
+              total_questions: EDUCATION_QUIZ_QUESTIONS.length,
+              started_at: Number(attempt.started_at)
+            };
+            if (answer.submitted_at !== null) {
+              return callback(null, {
+                attempt: {
+                  ...commonAttempt,
+                  feedback: getQuestionReview(question.id, answer.selected_answer, Number(answer.timed_out) === 1)
+                }
+              });
+            }
             let options;
             try {
               options = parseQuizJson(answer.option_order_json, 'answer order');
@@ -6501,12 +6517,7 @@ function registerEducationQuizRoutes() {
             }
             callback(null, {
               attempt: {
-                id: attempt.id,
-                status: 'IN_PROGRESS',
-                question_position: position,
-                current_position: position + 1,
-                total_questions: EDUCATION_QUIZ_QUESTIONS.length,
-                started_at: Number(attempt.started_at),
+                ...commonAttempt,
                 question_started_at: Number(answer.started_at),
                 question_expires_at: Number(answer.started_at) + 45000,
                 question_remaining_ms: Math.max(0, Number(answer.started_at) + 45000 - Date.now()),
@@ -6603,7 +6614,7 @@ function registerEducationQuizRoutes() {
           }
         );
       });
-    }, (err, result) => {
+    }, err => {
       if (err) return sendEducationQuizError(res, err);
       getCurrentEducationQuiz(req.walletAddress, (currentErr, current) => {
         if (currentErr) return sendEducationQuizError(res, currentErr);
@@ -6673,48 +6684,117 @@ function registerEducationQuizRoutes() {
                   function(recordErr) {
                     if (recordErr) return finish(recordErr);
                     if (this.changes !== 1) return finish(educationQuizError('This question has already been submitted.', 409));
-                    const nextPosition = position + 1;
-                    if (nextPosition >= questionOrder.length) {
-                      return db.all(
-                        'SELECT question_id, selected_answer, timed_out FROM education_quiz_answers WHERE attempt_id = ?',
-                        [attempt.id],
-                        (answersErr, rows) => {
-                          if (answersErr) return finish(answersErr);
-                          const score = (rows || []).reduce((total, row) =>
-                            total + (!Number(row.timed_out) && row.selected_answer === getQuestion(row.question_id)?.answer ? 1 : 0), 0);
-                          db.run(
-                            `UPDATE education_quiz_attempts
-                             SET current_position = ?, status = 'COMPLETED', score = ?, completed_at = ?
-                             WHERE id = ? AND status = 'IN_PROGRESS' AND current_position = ?`,
-                            [nextPosition, score, now, attempt.id, position],
-                            function(completeErr) {
-                              if (completeErr) return finish(completeErr);
-                              if (this.changes !== 1) return finish(educationQuizError('Quiz progress changed before this answer was saved.', 409));
-                              finish(null, { completed: true, attemptId: attempt.id });
-                            }
-                          );
+                    finish(null, { attemptId: attempt.id });
+                  }
+                );
+              }
+            );
+          }
+        );
+      });
+    }, (err, result) => {
+      if (err) return sendEducationQuizError(res, err);
+      getCurrentEducationQuiz(req.walletAddress, (currentErr, current) => {
+        if (currentErr) return sendEducationQuizError(res, currentErr);
+        res.json(current);
+      });
+    });
+  });
+
+  app.post('/api/education/quiz/continue', requireWalletSession, educationQuizLimiter, (req, res) => {
+    const expectedAttemptId = req.body?.attempt_id;
+    const expectedPosition = req.body?.question_position;
+    if (typeof expectedAttemptId !== 'string' || !Number.isInteger(expectedPosition)) {
+      return res.status(400).json({ error: 'The current quiz question details are required to continue.' });
+    }
+    if (expectedPosition < 0 || expectedPosition >= EDUCATION_QUIZ_QUESTIONS.length) {
+      return res.status(400).json({ error: 'The current quiz question position is invalid.' });
+    }
+    withEducationQuizTransaction(finish => {
+      db.get('SELECT enabled FROM education_quiz_settings WHERE id = 1', [], (settingsErr, settings) => {
+        if (settingsErr) return finish(settingsErr);
+        if (!settings) return finish(educationQuizError('Education quiz settings are unavailable.'));
+        if (Number(settings.enabled) !== 1) {
+          return finish(educationQuizError('The education quiz is currently disabled by an administrator.', 423));
+        }
+        db.get(
+          `SELECT id, question_order_json, current_position, status
+           FROM education_quiz_attempts WHERE id = ? AND wallet_address = ?`,
+          [expectedAttemptId, req.walletAddress],
+          (attemptErr, attempt) => {
+            if (attemptErr) return finish(attemptErr);
+            if (!attempt) return finish(educationQuizError('Quiz attempt not found.', 404));
+            let questionOrder;
+            try {
+              questionOrder = parseQuizJson(attempt.question_order_json, 'question order');
+            } catch (error) {
+              return finish(error);
+            }
+            const position = Number(attempt.current_position);
+            if (attempt.status === 'COMPLETED' && position === expectedPosition + 1) {
+              return finish(null, { completed: true, attemptId: attempt.id });
+            }
+            if (attempt.status !== 'IN_PROGRESS') {
+              return finish(educationQuizError('This quiz attempt cannot be continued.', 409));
+            }
+            if (position === expectedPosition + 1) {
+              return finish(null, { completed: false, attemptId: attempt.id });
+            }
+            if (position !== expectedPosition) {
+              return finish(educationQuizError('Quiz progress changed; reload the current question before continuing.', 409));
+            }
+            db.get(
+              `SELECT selected_answer, timed_out, submitted_at
+               FROM education_quiz_answers
+               WHERE attempt_id = ? AND question_position = ?`,
+              [attempt.id, position],
+              (answerErr, answer) => {
+                if (answerErr) return finish(answerErr);
+                if (!answer || answer.submitted_at === null) {
+                  return finish(educationQuizError('Submit the current answer before continuing.', 409));
+                }
+                const nextPosition = position + 1;
+                if (nextPosition >= questionOrder.length) {
+                  return db.all(
+                    'SELECT question_id, selected_answer, timed_out FROM education_quiz_answers WHERE attempt_id = ?',
+                    [attempt.id],
+                    (answersErr, rows) => {
+                      if (answersErr) return finish(answersErr);
+                      const score = (rows || []).reduce((total, row) =>
+                        total + (!Number(row.timed_out) && row.selected_answer === getQuestion(row.question_id)?.answer ? 1 : 0), 0);
+                      const completedAt = Date.now();
+                      db.run(
+                        `UPDATE education_quiz_attempts
+                         SET current_position = ?, status = 'COMPLETED', score = ?, completed_at = ?
+                         WHERE id = ? AND status = 'IN_PROGRESS' AND current_position = ?`,
+                        [nextPosition, score, completedAt, attempt.id, position],
+                        function(completeErr) {
+                          if (completeErr) return finish(completeErr);
+                          if (this.changes !== 1) return finish(educationQuizError('Quiz progress changed before this attempt was completed.', 409));
+                          finish(null, { completed: true, attemptId: attempt.id });
                         }
                       );
                     }
-                    const nextQuestion = getQuestion(questionOrder[nextPosition]);
-                    if (!nextQuestion) return finish(educationQuizError('The next quiz question is unavailable.'));
+                  );
+                }
+                const nextQuestion = getQuestion(questionOrder[nextPosition]);
+                if (!nextQuestion) return finish(educationQuizError('The next quiz question is unavailable.'));
+                const startedAt = Date.now();
+                db.run(
+                  `INSERT INTO education_quiz_answers
+                   (attempt_id, question_position, question_id, option_order_json, started_at)
+                   VALUES (?, ?, ?, ?, ?)`,
+                  [attempt.id, nextPosition, nextQuestion.id, JSON.stringify(createOptionOrder()), startedAt],
+                  insertErr => {
+                    if (insertErr) return finish(insertErr);
                     db.run(
-                      `INSERT INTO education_quiz_answers
-                       (attempt_id, question_position, question_id, option_order_json, started_at)
-                       VALUES (?, ?, ?, ?, ?)`,
-                      [attempt.id, nextPosition, nextQuestion.id, JSON.stringify(createOptionOrder()), now],
-                      insertErr => {
-                        if (insertErr) return finish(insertErr);
-                        db.run(
-                          `UPDATE education_quiz_attempts SET current_position = ?
-                           WHERE id = ? AND status = 'IN_PROGRESS' AND current_position = ?`,
-                          [nextPosition, attempt.id, position],
-                          function(updateErr) {
-                            if (updateErr) return finish(updateErr);
-                            if (this.changes !== 1) return finish(educationQuizError('Quiz progress changed before this answer was saved.', 409));
-                            finish(null, { completed: false, attemptId: attempt.id });
-                          }
-                        );
+                      `UPDATE education_quiz_attempts SET current_position = ?
+                       WHERE id = ? AND status = 'IN_PROGRESS' AND current_position = ?`,
+                      [nextPosition, attempt.id, position],
+                      function(updateErr) {
+                        if (updateErr) return finish(updateErr);
+                        if (this.changes !== 1) return finish(educationQuizError('Quiz progress changed before the next question was started.', 409));
+                        finish(null, { completed: false, attemptId: attempt.id });
                       }
                     );
                   }

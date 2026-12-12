@@ -10695,6 +10695,46 @@ let connectedWallet = null;
             `;
         }
 
+        function renderEducationQuizFeedback(attempt) {
+            stopEducationQuizTimer();
+            educationQuizSubmissionPending = false;
+            const container = document.getElementById('education-quiz-content');
+            const feedback = attempt.feedback;
+            if (!container || !feedback) return;
+            const selectedAnswer = feedback.selected_answer === 'TRUE'
+                ? 'True'
+                : feedback.selected_answer === 'FALSE' ? 'False' : null;
+            const correctAnswer = feedback.correct_answer === 'TRUE' ? 'True' : 'False';
+            const outcome = feedback.timed_out
+                ? 'Time expired — this question was recorded as unanswered.'
+                : feedback.is_correct
+                    ? `Correct! ${correctAnswer} is the right answer.`
+                    : `Not quite. The correct answer is ${correctAnswer}.`;
+            const outcomeClass = feedback.timed_out ? 'is-timeout' : feedback.is_correct ? 'is-correct' : 'is-incorrect';
+            const isLastQuestion = attempt.question_position + 1 >= attempt.total_questions;
+            container.innerHTML = `
+                <article class="education-quiz-answer-feedback">
+                    <p class="education-quiz-feedback-position">Question ${escapeHTML(attempt.current_position)} of ${escapeHTML(attempt.total_questions)}</p>
+                    <h2 class="education-quiz-question">${escapeHTML(feedback.question)}</h2>
+                    <p class="education-quiz-feedback-outcome ${outcomeClass}">${escapeHTML(outcome)}</p>
+                    <p><strong>Your answer:</strong> ${escapeHTML(selectedAnswer || 'No answer — timed out')}</p>
+                    <p><strong>Correct answer:</strong> ${escapeHTML(correctAnswer)}</p>
+                    <p class="education-quiz-feedback-explanation">${escapeHTML(feedback.explanation)}</p>
+                    <button id="education-quiz-continue-button" class="btn-wallet" type="button">
+                        ${isLastQuestion ? 'See your results' : 'Continue to next question'}
+                    </button>
+                </article>
+            `;
+            container.querySelector('#education-quiz-continue-button')
+                ?.addEventListener('click', () => continueEducationQuiz(attempt.id, attempt.question_position));
+        }
+
+        function renderEducationQuizAttempt(attempt) {
+            if (attempt?.status === 'COMPLETED') renderEducationQuizReview(attempt);
+            else if (attempt?.feedback) renderEducationQuizFeedback(attempt);
+            else renderEducationQuizQuestion(attempt);
+        }
+
         function renderEducationQuizIntro() {
             const container = document.getElementById('education-quiz-content');
             if (!container) return;
@@ -10720,8 +10760,8 @@ let connectedWallet = null;
                         <h2 id="education-quiz-rules-heading">Exam rules</h2>
                         <ul>
                             <li>The exam has 30 True/False questions. Question order and answer-option order are randomized for each attempt.</li>
-                            <li>You have 45 seconds per question. If time expires, the question is recorded as unanswered and the exam advances.</li>
-                            <li>Answer one question at a time. Once submitted, an answer is locked; you cannot go back or change it.</li>
+                            <li>You have 45 seconds per question. If time expires, the question is recorded as unanswered and its result is shown.</li>
+                            <li>Answer one question at a time. After each answer, you will see whether it was correct, the correct answer, and an explanation. Your answer is locked; continue when ready to start the next question's timer. You cannot go back or change an answer.</li>
                             <li>Do not refresh, reset, navigate away from, or close this page during the exam. Your timer keeps running if you leave.</li>
                             <li>Your score and answer explanations are shown when you finish. Answers cannot be changed after submission.</li>
                             <li>For anti-fraud checks, the server creates a one-way fingerprint from the IP address it observes for this attempt. Raw IP is not stored with quiz attempts; fingerprint matches are visible only to administrators.</li>
@@ -10801,10 +10841,8 @@ let connectedWallet = null;
                 if (!currentResponse.ok) throw new Error(current.error || 'Unable to load quiz progress.');
                 if (!current.attempt) {
                     renderEducationQuizIntro();
-                } else if (current.attempt.status === 'COMPLETED') {
-                    renderEducationQuizReview(current.attempt);
                 } else {
-                    renderEducationQuizQuestion(current.attempt);
+                    renderEducationQuizAttempt(current.attempt);
                 }
             } catch (error) {
                 console.error('Unable to load education quiz:', error);
@@ -10821,8 +10859,7 @@ let connectedWallet = null;
                 const response = await walletFetch('/api/education/quiz/start', { method: 'POST' });
                 const data = await readApiJson(response, '/api/education/quiz/start');
                 if (!response.ok) throw new Error(data.error || 'Unable to start the quiz.');
-                if (data.attempt?.status === 'COMPLETED') renderEducationQuizReview(data.attempt);
-                else renderEducationQuizQuestion(data.attempt);
+                renderEducationQuizAttempt(data.attempt);
             } catch (error) {
                 console.error('Unable to start education quiz:', error);
                 if (container) container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
@@ -10852,12 +10889,37 @@ let connectedWallet = null;
                 });
                 const data = await readApiJson(response, '/api/education/quiz/answer');
                 if (!response.ok) throw new Error(data.error || 'Unable to save this answer.');
-                if (data.attempt?.status === 'COMPLETED') renderEducationQuizReview(data.attempt);
-                else renderEducationQuizQuestion(data.attempt);
+                renderEducationQuizAttempt(data.attempt);
             } catch (error) {
                 console.error('Unable to submit education quiz answer:', error);
                 const container = document.getElementById('education-quiz-content');
                 if (container) container.innerHTML = `<h2>Quiz paused</h2><p class="support-feedback">${escapeHTML(error.message)}</p><button class="btn-wallet" type="button" onclick="loadEducationQuiz()">Check quiz status</button>`;
+                educationQuizSubmissionPending = false;
+            }
+        }
+
+        async function continueEducationQuiz(attemptId, questionPosition) {
+            if (educationQuizSubmissionPending) return;
+            educationQuizSubmissionPending = true;
+            const container = document.getElementById('education-quiz-content');
+            if (container) container.innerHTML = '<p class="account-chart-empty">Saving your result and continuing…</p>';
+            try {
+                const response = await walletFetch('/api/education/quiz/continue', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        attempt_id: attemptId,
+                        question_position: questionPosition
+                    })
+                });
+                const data = await readApiJson(response, '/api/education/quiz/continue');
+                if (!response.ok) throw new Error(data.error || 'Unable to continue the quiz.');
+                renderEducationQuizAttempt(data.attempt);
+            } catch (error) {
+                console.error('Unable to continue education quiz:', error);
+                if (container) {
+                    container.innerHTML = `<h2>Quiz paused</h2><p class="support-feedback">${escapeHTML(error.message)}</p><button class="btn-wallet" type="button" onclick="loadEducationQuiz()">Reload saved progress</button>`;
+                }
                 educationQuizSubmissionPending = false;
             }
         }

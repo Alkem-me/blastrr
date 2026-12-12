@@ -50,6 +50,11 @@ test('review distinguishes timeouts from incorrect answers and includes explanat
   assert.equal(incorrect.timed_out, false);
   assert.equal(incorrect.is_correct, false);
   assert.equal(incorrect.selected_answer, 'TRUE');
+
+  const correct = getQuestionReview('Q1', 'FALSE', false);
+  assert.equal(correct.is_correct, true);
+  assert.equal(correct.correct_answer, 'FALSE');
+  assert.ok(correct.explanation);
 });
 
 test('quiz persistence and attempt progression are wallet-bound and server-enforced', () => {
@@ -80,11 +85,28 @@ test('new quiz attempts show the training presentation and require exam readines
   assert.match(appJs, /src="https:\/\/www\.canva\.com\/design\/DAHdgWB7yCc\/qE983uMioQPbKU_iwJ28zg\/view\?embed"/);
   assert.match(appJs, /Blastrr Affiliate Sales Training<\/a> by Lunul Foundation/);
   assert.match(appJs, /45 seconds per question/);
-  assert.match(appJs, /recorded as unanswered and the exam advances/);
-  assert.match(appJs, /you cannot go back or change it/);
+  assert.match(appJs, /recorded as unanswered and its result is shown/);
+  assert.match(appJs, /After each answer, you will see whether it was correct, the correct answer, and an explanation/);
+  assert.match(appJs, /You cannot go back or change an answer/);
   assert.match(appJs, /id="education-quiz-ready-confirmation" type="checkbox"/);
   assert.match(appJs, /id="education-quiz-start-button" class="btn-wallet" type="button" disabled/);
   assert.match(appJs, /startButton\.disabled = !confirmation\.checked/);
   assert.match(appJs, /startButton\?\.addEventListener\('click', startEducationQuiz\)/);
   assert.match(appJs, /onclick="renderEducationQuizIntro\(\)">Start another attempt/);
+});
+
+test('submitted answers show the original explanation before the next timer starts', () => {
+  const answerRouteStart = serverJs.indexOf("app.post('/api/education/quiz/answer'");
+  const continueRouteStart = serverJs.indexOf("app.post('/api/education/quiz/continue'");
+  assert.ok(answerRouteStart >= 0 && continueRouteStart > answerRouteStart);
+  const answerRoute = serverJs.slice(answerRouteStart, continueRouteStart);
+  assert.doesNotMatch(answerRoute, /INSERT INTO education_quiz_answers/);
+  assert.match(serverJs, /feedback: getQuestionReview\(question\.id, answer\.selected_answer, Number\(answer\.timed_out\) === 1\)/);
+  assert.match(appJs, /function renderEducationQuizFeedback\(attempt\)/);
+  assert.match(appJs, /Correct! \$\{correctAnswer\} is the right answer/);
+  assert.match(appJs, /Not quite\. The correct answer is \$\{correctAnswer\}/);
+  assert.match(appJs, /escapeHTML\(feedback\.explanation\)/);
+  assert.match(appJs, /continueEducationQuiz\(attempt\.id, attempt\.question_position\)/);
+  assert.match(appJs, /walletFetch\('\/api\/education\/quiz\/continue'/);
+  assert.match(serverJs, /app\.post\('\/api\/education\/quiz\/continue', requireWalletSession/);
 });
