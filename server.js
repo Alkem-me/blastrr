@@ -5,6 +5,13 @@ const net = require('node:net');
 const https = require('https');
 const { ethers } = require('ethers');
 const db = require('./database');
+const {
+  QUESTIONS: EDUCATION_QUIZ_QUESTIONS,
+  createOptionOrder,
+  createQuestionOrder,
+  getQuestion,
+  getQuestionReview
+} = require('./educationQuiz');
 const defaultPlans = require('./config/plans.json');
 const markets = require('./public/config/markets.json');
 const forexMarkets = require('./public/config/forexMarkets.json');
@@ -183,6 +190,7 @@ function waitForTradeExecutions(walletAddress, callback) {
 }
 
 const sensitiveLimiter = createRateLimiter(30, 60000);
+const educationQuizLimiter = createRateLimiter(90, 60000, req => req.walletAddress || req.ip || 'unknown');
 const challengeLimiter = createRateLimiter(10, 60000);
 const walletSessionLimiter = createRateLimiter(10, 60000, req => `${req.ip || 'unknown'}:${req.walletAddress || 'unknown'}`);
 const walletActionLimiter = createRateLimiter(30, 60000, req => req.walletAddress || 'unknown');
@@ -6275,12 +6283,16 @@ app.post('/api/admin/maintenance/load', sensitiveLimiter, requireTradeSignature,
       db.get(
         `SELECT is_enabled FROM site_feature_settings WHERE feature_key = 'market_ticker'`,
         [],
-        (settingsErr, setting) => {
-          if (settingsErr) return res.status(500).json({ error: 'Unable to load market ticker settings.' });
-          res.json({
-            pages: pages || [],
-            outage_message: pages?.find(page => page.outage_message)?.outage_message || '',
-            market_ticker_enabled: Number(setting?.is_enabled ?? 1) === 1
+        (marketSettingsErr, marketSetting) => {
+          if (marketSettingsErr) return res.status(500).json({ error: 'Unable to load market ticker settings.' });
+          db.get('SELECT enabled FROM education_quiz_settings WHERE id = 1', [], (quizSettingsErr, quizSetting) => {
+            if (quizSettingsErr) return res.status(500).json({ error: 'Unable to load education quiz settings.' });
+            res.json({
+              pages: pages || [],
+              outage_message: pages?.find(page => page.outage_message)?.outage_message || '',
+              market_ticker_enabled: Number(marketSetting?.is_enabled ?? 1) === 1,
+              education_quiz_enabled: Number(quizSetting?.enabled ?? 0) === 1
+            });
           });
         }
       );
@@ -6292,6 +6304,10 @@ app.post('/api/admin/maintenance/save', sensitiveLimiter, requireTradeSignature,
   const offlinePages = req.body?.offline_pages;
   const outageMessage = typeof req.body?.outage_message === 'string' ? req.body.outage_message.trim() : '';
   const marketTickerEnabled = req.body?.market_ticker_enabled;
+  const educationQuizEnabled = req.body?.education_quiz_enabled;
+  if (Object.hasOwn(req.body || {}, 'education_quiz_enabled') && typeof educationQuizEnabled !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether the education quiz is enabled.' });
+  }
   if (!Array.isArray(offlinePages) ||
       offlinePages.some(pageId => typeof pageId !== 'string' || !MAINTENANCE_PAGE_IDS.includes(pageId)) ||
       new Set(offlinePages).size !== offlinePages.length) {
@@ -6317,8 +6333,18 @@ app.post('/api/admin/maintenance/save', sensitiveLimiter, requireTradeSignature,
       });
       const saveNextPage = () => {
         if (index >= MAINTENANCE_PAGE_IDS.length) {
-          if (marketTickerEnabled === undefined) return commitSettings();
-          return db.run(
+          const saveQuizSetting = () => {
+            if (typeof educationQuizEnabled !== 'boolean') return commitSettings();
+            db.run(
+              'UPDATE education_quiz_settings SET enabled = ? WHERE id = 1',
+              [educationQuizEnabled ? 1 : 0],
+              quizErr => quizErr
+                ? rollback('Unable to save education quiz settings.')
+                : commitSettings()
+            );
+          };
+          if (marketTickerEnabled === undefined) return saveQuizSetting();
+          db.run(
             `INSERT INTO site_feature_settings (feature_key, is_enabled, updated_by, updated_at)
              VALUES ('market_ticker', ?, ?, CURRENT_TIMESTAMP)
              ON CONFLICT(feature_key) DO UPDATE SET
@@ -6328,8 +6354,9 @@ app.post('/api/admin/maintenance/save', sensitiveLimiter, requireTradeSignature,
             [marketTickerEnabled ? 1 : 0, wallet],
             featureErr => featureErr
               ? rollback('Unable to save market ticker setting.')
-              : commitSettings()
+              : saveQuizSetting()
           );
+          return undefined;
         }
         const pageId = MAINTENANCE_PAGE_IDS[index++];
         db.run(
@@ -6350,6 +6377,424 @@ app.post('/api/admin/maintenance/save', sensitiveLimiter, requireTradeSignature,
     });
   });
 });
+
+function registerEducationQuizRoutes() {
+  function educationQuizError(message, status = 500) {
+    return Object.assign(new Error(message), { status });
+  }
+
+  function getEducationQuizEnabled(callback) {
+    db.get('SELECT enabled FROM education_quiz_settings WHERE id = 1', [], (err, settings) => {
+      if (err) return callback(err);
+      if (!settings) return callback(educationQuizError('Education quiz settings are unavailable.'));
+      callback(null, Number(settings.enabled) === 1);
+    });
+  }
+
+  function withEducationQuizTransaction(work, callback) {
+    db.serialize(() => {
+      db.run('BEGIN IMMEDIATE', beginErr => {
+        if (beginErr) return callback(educationQuizError('Unable to start the quiz update.'));
+        let completed = false;
+        const finish = (err, result) => {
+          if (completed) return;
+          completed = true;
+          if (err) {
+            return db.run('ROLLBACK', () => callback(err));
+          }
+          db.run('COMMIT', commitErr => {
+            if (commitErr) {
+              return db.run('ROLLBACK', () => callback(educationQuizError('Unable to save the quiz update.')));
+            }
+            callback(null, result);
+          });
+        };
+        try {
+          work(finish);
+        } catch (error) {
+          finish(error);
+        }
+      });
+    });
+  }
+
+  function parseQuizJson(value, label) {
+    try {
+      return JSON.parse(value);
+    } catch {
+      throw educationQuizError(`Saved quiz ${label} is invalid.`);
+    }
+  }
+
+  function getEducationQuizReview(attemptId, callback) {
+    db.get(
+      'SELECT id, wallet_address, status, score, started_at, completed_at FROM education_quiz_attempts WHERE id = ?',
+      [attemptId],
+      (attemptErr, attempt) => {
+        if (attemptErr) return callback(attemptErr);
+        if (!attempt) return callback(educationQuizError('Quiz attempt not found.', 404));
+        db.all(
+          'SELECT question_position, question_id, selected_answer, timed_out, elapsed_ms FROM education_quiz_answers WHERE attempt_id = ? ORDER BY question_position',
+          [attemptId],
+          (answersErr, rows) => {
+            if (answersErr) return callback(answersErr);
+            const answers = (rows || []).map(row => ({
+              position: Number(row.question_position) + 1,
+              elapsed_ms: row.elapsed_ms === null ? null : Number(row.elapsed_ms),
+              ...getQuestionReview(row.question_id, row.selected_answer, Number(row.timed_out) === 1)
+            }));
+            callback(null, {
+              id: attempt.id,
+              status: attempt.status,
+              score: attempt.score === null ? null : Number(attempt.score),
+              total_questions: EDUCATION_QUIZ_QUESTIONS.length,
+              started_at: Number(attempt.started_at),
+              completed_at: attempt.completed_at === null ? null : Number(attempt.completed_at),
+              answers
+            });
+          }
+        );
+      }
+    );
+  }
+
+  function getCurrentEducationQuiz(walletAddress, callback) {
+    db.get(
+      `SELECT id, question_order_json, current_position, status, started_at, score, completed_at
+       FROM education_quiz_attempts
+       WHERE wallet_address = ?
+       ORDER BY CASE status WHEN 'IN_PROGRESS' THEN 0 ELSE 1 END, started_at DESC
+       LIMIT 1`,
+      [walletAddress],
+      (attemptErr, attempt) => {
+        if (attemptErr) return callback(attemptErr);
+        if (!attempt) return callback(null, { attempt: null });
+        if (attempt.status === 'COMPLETED') {
+          return getEducationQuizReview(attempt.id, (reviewErr, review) => {
+            if (reviewErr) return callback(reviewErr);
+            callback(null, { attempt: review });
+          });
+        }
+        let questionOrder;
+        try {
+          questionOrder = parseQuizJson(attempt.question_order_json, 'question order');
+        } catch (error) {
+          return callback(error);
+        }
+        const position = Number(attempt.current_position);
+        const questionId = questionOrder[position];
+        const question = getQuestion(questionId);
+        if (!question) return callback(educationQuizError('The current quiz question is unavailable.'));
+        db.get(
+          `SELECT option_order_json, started_at
+           FROM education_quiz_answers
+           WHERE attempt_id = ? AND question_position = ? AND selected_answer IS NULL AND timed_out = 0`,
+          [attempt.id, position],
+          (answerErr, answer) => {
+            if (answerErr) return callback(answerErr);
+            if (!answer) return callback(educationQuizError('The current quiz question is unavailable.'));
+            let options;
+            try {
+              options = parseQuizJson(answer.option_order_json, 'answer order');
+            } catch (error) {
+              return callback(error);
+            }
+            callback(null, {
+              attempt: {
+                id: attempt.id,
+                status: 'IN_PROGRESS',
+                question_position: position,
+                current_position: position + 1,
+                total_questions: EDUCATION_QUIZ_QUESTIONS.length,
+                started_at: Number(attempt.started_at),
+                question_started_at: Number(answer.started_at),
+                question_expires_at: Number(answer.started_at) + 45000,
+                question_remaining_ms: Math.max(0, Number(answer.started_at) + 45000 - Date.now()),
+                question: {
+                  id: question.id,
+                  text: question.question,
+                  options
+                }
+              }
+            });
+          }
+        );
+      }
+    );
+  }
+
+  function sendEducationQuizError(res, error) {
+    console.error('Education quiz request failed:', error.message);
+    res.status(error.status || 500).json({ error: error.message || 'Unable to process the quiz request.' });
+  }
+
+  app.get('/api/education/quiz/status', requireWalletSession, (req, res) => {
+    getEducationQuizEnabled((enabledErr, enabled) => {
+      if (enabledErr) return sendEducationQuizError(res, enabledErr);
+      db.get(
+        `SELECT
+           EXISTS (SELECT 1 FROM education_quiz_attempts WHERE wallet_address = ? AND status = 'IN_PROGRESS') AS has_in_progress,
+           EXISTS (SELECT 1 FROM education_quiz_attempts WHERE wallet_address = ? AND status = 'COMPLETED') AS has_completed`,
+        [req.walletAddress, req.walletAddress],
+        (err, state) => {
+          if (err) return sendEducationQuizError(res, err);
+          res.json({
+            enabled,
+            has_in_progress: Number(state?.has_in_progress) === 1,
+            has_completed: Number(state?.has_completed) === 1
+          });
+        }
+      );
+    });
+  });
+
+  app.get('/api/education/quiz/current', requireWalletSession, (req, res) => {
+    getEducationQuizEnabled((enabledErr, enabled) => {
+      if (enabledErr) return sendEducationQuizError(res, enabledErr);
+      if (!enabled) return res.status(423).json({ error: 'The education quiz is currently disabled by an administrator.' });
+      getCurrentEducationQuiz(req.walletAddress, (err, result) => {
+        if (err) return sendEducationQuizError(res, err);
+        res.json(result);
+      });
+    });
+  });
+
+  app.post('/api/education/quiz/start', requireWalletSession, educationQuizLimiter, (req, res) => {
+    withEducationQuizTransaction(finish => {
+      db.get('SELECT enabled, ip_hash_key FROM education_quiz_settings WHERE id = 1', [], (settingsErr, settings) => {
+        if (settingsErr) return finish(settingsErr);
+        if (!settings) return finish(educationQuizError('Education quiz settings are unavailable.'));
+        if (Number(settings.enabled) !== 1) {
+          return finish(educationQuizError('The education quiz is currently disabled by an administrator.', 423));
+        }
+        db.get(
+          `SELECT id FROM education_quiz_attempts
+           WHERE wallet_address = ? AND status = 'IN_PROGRESS'`,
+          [req.walletAddress],
+          (activeErr, activeAttempt) => {
+            if (activeErr) return finish(activeErr);
+            if (activeAttempt) return finish(null, { attemptId: activeAttempt.id });
+            const observedIp = typeof req.ip === 'string' && req.ip ? req.ip : req.walletSessionIp;
+            if (typeof observedIp !== 'string' || !observedIp) {
+              return finish(educationQuizError('Unable to verify the server-observed IP address for this attempt.'));
+            }
+            const attemptId = crypto.randomUUID();
+            const now = Date.now();
+            const questionOrder = createQuestionOrder();
+            const fingerprint = crypto.createHmac('sha256', settings.ip_hash_key)
+              .update(observedIp)
+              .digest('hex');
+            db.run(
+              `INSERT INTO education_quiz_attempts
+               (id, wallet_address, ip_fingerprint, question_order_json, current_position, status, started_at)
+               VALUES (?, ?, ?, ?, 0, 'IN_PROGRESS', ?)`,
+              [attemptId, req.walletAddress, fingerprint, JSON.stringify(questionOrder), now],
+              insertErr => {
+                if (insertErr) return finish(insertErr.code === 'SQLITE_CONSTRAINT' ? educationQuizError('A quiz attempt is already in progress.', 409) : insertErr);
+                db.run(
+                  `INSERT INTO education_quiz_answers
+                   (attempt_id, question_position, question_id, option_order_json, started_at)
+                   VALUES (?, 0, ?, ?, ?)`,
+                  [attemptId, questionOrder[0], JSON.stringify(createOptionOrder()), now],
+                  answerErr => answerErr ? finish(answerErr) : finish(null, { attemptId })
+                );
+              }
+            );
+          }
+        );
+      });
+    }, (err, result) => {
+      if (err) return sendEducationQuizError(res, err);
+      getCurrentEducationQuiz(req.walletAddress, (currentErr, current) => {
+        if (currentErr) return sendEducationQuizError(res, currentErr);
+        res.json(current);
+      });
+    });
+  });
+
+  app.post('/api/education/quiz/answer', requireWalletSession, educationQuizLimiter, (req, res) => {
+    const submittedAnswer = req.body?.answer;
+    const expectedAttemptId = req.body?.attempt_id;
+    const expectedPosition = req.body?.question_position;
+    const expectedQuestionId = req.body?.question_id;
+    if (submittedAnswer !== null && submittedAnswer !== 'TRUE' && submittedAnswer !== 'FALSE') {
+      return res.status(400).json({ error: 'Choose True or False, or submit a timeout after the timer expires.' });
+    }
+    if (typeof expectedAttemptId !== 'string' || !Number.isInteger(expectedPosition) || typeof expectedQuestionId !== 'string') {
+      return res.status(400).json({ error: 'The current question details are required to submit an answer.' });
+    }
+    withEducationQuizTransaction(finish => {
+      db.get('SELECT enabled FROM education_quiz_settings WHERE id = 1', [], (settingsErr, settings) => {
+        if (settingsErr) return finish(settingsErr);
+        if (!settings) return finish(educationQuizError('Education quiz settings are unavailable.'));
+        if (Number(settings.enabled) !== 1) {
+          return finish(educationQuizError('The education quiz is currently disabled by an administrator.', 423));
+        }
+        db.get(
+          `SELECT id, question_order_json, current_position
+           FROM education_quiz_attempts WHERE wallet_address = ? AND status = 'IN_PROGRESS'`,
+          [req.walletAddress],
+          (attemptErr, attempt) => {
+            if (attemptErr) return finish(attemptErr);
+            if (!attempt) return finish(educationQuizError('There is no quiz attempt in progress.', 404));
+            let questionOrder;
+            try {
+              questionOrder = parseQuizJson(attempt.question_order_json, 'question order');
+            } catch (error) {
+              return finish(error);
+            }
+            const position = Number(attempt.current_position);
+            if (attempt.id !== expectedAttemptId ||
+                position !== expectedPosition ||
+                questionOrder[position] !== expectedQuestionId) {
+              return finish(educationQuizError('Quiz progress changed; reload the current question before answering.', 409));
+            }
+            const now = Date.now();
+            db.get(
+              `SELECT question_id, started_at
+               FROM education_quiz_answers
+               WHERE attempt_id = ? AND question_position = ? AND selected_answer IS NULL AND timed_out = 0`,
+              [attempt.id, position],
+              (answerErr, activeAnswer) => {
+                if (answerErr) return finish(answerErr);
+                if (!activeAnswer) return finish(educationQuizError('This question has already been submitted.', 409));
+                const expired = now >= Number(activeAnswer.started_at) + 45000;
+                if (submittedAnswer === null && !expired) {
+                  return finish(educationQuizError('The question timer has not expired yet.', 409));
+                }
+                const timedOut = submittedAnswer === null || expired;
+                const answer = timedOut ? null : submittedAnswer;
+                const elapsedMs = Math.min(45000, Math.max(0, now - Number(activeAnswer.started_at)));
+                db.run(
+                  `UPDATE education_quiz_answers
+                   SET selected_answer = ?, timed_out = ?, submitted_at = ?, elapsed_ms = ?
+                   WHERE attempt_id = ? AND question_position = ? AND selected_answer IS NULL AND timed_out = 0`,
+                  [answer, timedOut ? 1 : 0, now, elapsedMs, attempt.id, position],
+                  function(recordErr) {
+                    if (recordErr) return finish(recordErr);
+                    if (this.changes !== 1) return finish(educationQuizError('This question has already been submitted.', 409));
+                    const nextPosition = position + 1;
+                    if (nextPosition >= questionOrder.length) {
+                      return db.all(
+                        'SELECT question_id, selected_answer, timed_out FROM education_quiz_answers WHERE attempt_id = ?',
+                        [attempt.id],
+                        (answersErr, rows) => {
+                          if (answersErr) return finish(answersErr);
+                          const score = (rows || []).reduce((total, row) =>
+                            total + (!Number(row.timed_out) && row.selected_answer === getQuestion(row.question_id)?.answer ? 1 : 0), 0);
+                          db.run(
+                            `UPDATE education_quiz_attempts
+                             SET current_position = ?, status = 'COMPLETED', score = ?, completed_at = ?
+                             WHERE id = ? AND status = 'IN_PROGRESS' AND current_position = ?`,
+                            [nextPosition, score, now, attempt.id, position],
+                            function(completeErr) {
+                              if (completeErr) return finish(completeErr);
+                              if (this.changes !== 1) return finish(educationQuizError('Quiz progress changed before this answer was saved.', 409));
+                              finish(null, { completed: true, attemptId: attempt.id });
+                            }
+                          );
+                        }
+                      );
+                    }
+                    const nextQuestion = getQuestion(questionOrder[nextPosition]);
+                    if (!nextQuestion) return finish(educationQuizError('The next quiz question is unavailable.'));
+                    db.run(
+                      `INSERT INTO education_quiz_answers
+                       (attempt_id, question_position, question_id, option_order_json, started_at)
+                       VALUES (?, ?, ?, ?, ?)`,
+                      [attempt.id, nextPosition, nextQuestion.id, JSON.stringify(createOptionOrder()), now],
+                      insertErr => {
+                        if (insertErr) return finish(insertErr);
+                        db.run(
+                          `UPDATE education_quiz_attempts SET current_position = ?
+                           WHERE id = ? AND status = 'IN_PROGRESS' AND current_position = ?`,
+                          [nextPosition, attempt.id, position],
+                          function(updateErr) {
+                            if (updateErr) return finish(updateErr);
+                            if (this.changes !== 1) return finish(educationQuizError('Quiz progress changed before this answer was saved.', 409));
+                            finish(null, { completed: false, attemptId: attempt.id });
+                          }
+                        );
+                      }
+                    );
+                  }
+                );
+              }
+            );
+          }
+        );
+      });
+    }, (err, result) => {
+      if (err) return sendEducationQuizError(res, err);
+      if (result.completed) {
+        return getEducationQuizReview(result.attemptId, (reviewErr, review) => {
+          if (reviewErr) return sendEducationQuizError(res, reviewErr);
+          res.json({ attempt: review });
+        });
+      }
+      getCurrentEducationQuiz(req.walletAddress, (currentErr, current) => {
+        if (currentErr) return sendEducationQuizError(res, currentErr);
+        res.json(current);
+      });
+    });
+  });
+
+  app.get('/api/admin/education/attempts', requireWalletSession, requireAdminSession, (req, res) => {
+    db.all(
+      `SELECT a.id, a.wallet_address, u.username, a.status, a.score, a.started_at, a.completed_at,
+              (SELECT COUNT(*) FROM education_quiz_answers answers
+               WHERE answers.attempt_id = a.id AND (answers.selected_answer IS NOT NULL OR answers.timed_out = 1)) AS answered_count,
+              (SELECT COUNT(DISTINCT duplicate.wallet_address)
+               FROM education_quiz_attempts duplicate
+               WHERE duplicate.ip_fingerprint = a.ip_fingerprint) AS ip_match_wallet_count
+       FROM education_quiz_attempts a
+       LEFT JOIN users u ON u.wallet_address = a.wallet_address
+       ORDER BY a.started_at DESC`,
+      [],
+      (attemptsErr, attempts) => {
+        if (attemptsErr) return sendEducationQuizError(res, attemptsErr);
+        db.all(
+          `SELECT attempt_id, question_position, question_id, selected_answer, timed_out, started_at, submitted_at, elapsed_ms
+           FROM education_quiz_answers ORDER BY question_position`,
+          [],
+          (answersErr, answers) => {
+            if (answersErr) return sendEducationQuizError(res, answersErr);
+            const answersByAttempt = new Map();
+            for (const row of answers || []) {
+              const details = {
+                position: Number(row.question_position) + 1,
+                elapsed_ms: row.elapsed_ms === null ? null : Number(row.elapsed_ms),
+                started_at: Number(row.started_at),
+                submitted_at: row.submitted_at === null ? null : Number(row.submitted_at),
+                ...getQuestionReview(row.question_id, row.selected_answer, Number(row.timed_out) === 1)
+              };
+              const group = answersByAttempt.get(row.attempt_id) || [];
+              group.push(details);
+              answersByAttempt.set(row.attempt_id, group);
+            }
+            res.json({
+              attempts: (attempts || []).map(attempt => ({
+                id: attempt.id,
+                wallet_address: attempt.wallet_address,
+                username: attempt.username,
+                status: attempt.status,
+                score: attempt.score === null ? null : Number(attempt.score),
+                total_questions: EDUCATION_QUIZ_QUESTIONS.length,
+                answered_count: Number(attempt.answered_count),
+                ip_match_wallet_count: Number(attempt.ip_match_wallet_count),
+                started_at: Number(attempt.started_at),
+                completed_at: attempt.completed_at === null ? null : Number(attempt.completed_at),
+                answers: answersByAttempt.get(attempt.id) || []
+              }))
+            });
+          }
+        );
+      }
+    );
+  });
+}
+
+registerEducationQuizRoutes();
 
 app.get('/api/user/profile', requireWalletSession, (req, res) => {
   const wallet = req.query.wallet;

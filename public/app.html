@@ -116,6 +116,7 @@
             <details class="nav-dropdown">
                 <summary class="nav-tab nav-dropdown-trigger">Help <span aria-hidden="true">⌄</span></summary>
                 <div class="nav-dropdown-menu">
+                    <button class="nav-tab" onclick="switchView('educationQuizView')">Education Quiz</button>
                     <a class="nav-tab" data-maintenance-page="faq" href="faq.html">FAQ</a>
                     <a class="nav-tab" data-maintenance-page="docs" href="docs.html">Docs</a>
                 </div>
@@ -310,9 +311,12 @@
                             <button type="button" data-maintenance-page="blastrrpass" onclick="switchView('blastrrPassView')">BlastrrPass</button>
                             <button type="button" data-maintenance-page="plans" onclick="switchView('buyView')">Buy plans</button>
                             <span>Help</span>
+                            <button type="button" onclick="switchView('educationQuizView')">Education quiz</button>
                             <a data-maintenance-page="faq" href="faq.html">FAQ</a>
                             <a data-maintenance-page="docs" href="docs.html">Documentation</a>
                             <button id="console-admin-nav-item" type="button" onclick="switchView('adminView')" hidden>Admin control</button>
+                            <button id="console-admin-education-nav-item" type="button" onclick="switchView('adminView'); switchAdminSection('admin-education-panel')" hidden>Education quiz results</button>
+                            <button id="console-admin-maintenance-nav-item" type="button" onclick="switchView('adminView'); switchAdminSection('admin-maintenance-panel')" hidden>Maintenance settings</button>
                             <button id="console-support-nav-item" type="button" onclick="switchView('supportStaffView')" hidden>Support</button>
                             <button id="console-business-development-nav-item" type="button" onclick="switchView('businessDevelopmentView')" hidden>BD workspace</button>
                             <button id="console-staff-activity-nav-item" type="button" onclick="switchView('staffActivityView')" hidden>Staff activity</button>
@@ -1396,6 +1400,20 @@
             </div>
         </section>
 
+        <section id="educationQuizView" class="view-panel workspace-view">
+            <div class="app-page-heading">
+                <div><span class="battlepass-eyebrow">BLASTRR EDUCATION</span><h1>Education quiz</h1></div>
+                <p class="support-note">Review platform, trading, and creator partnership guidance.</p>
+            </div>
+            <div class="card education-quiz-notice">
+                <p><strong>Important:</strong> Do not refresh, reset, navigate away from, or close this page during an attempt. Answers are saved as you go, but leaving does not pause the 45-second question timer.</p>
+                <p>Anti-fraud notice: to help detect attempts across multiple wallets, the server records a one-way fingerprint of the IP address it observes for this quiz attempt. The raw IP is not stored with quiz attempts; fingerprint matches are only visible to administrators.</p>
+            </div>
+            <div id="education-quiz-content" class="card education-quiz-content" aria-live="polite">
+                <p class="account-chart-empty">Loading quiz access…</p>
+            </div>
+        </section>
+
         <!-- 6. ADMIN CONTROL VIEW -->
         <section id="adminView" class="view-panel workspace-view admin-console">
             <div class="app-page-heading">
@@ -1537,8 +1555,11 @@
                         </details>
                         <details class="admin-menu-group">
                             <summary>Platform</summary>
+                            <button class="admin-menu-link" type="button" data-admin-destination="admin-education-panel">
+                                <span class="admin-menu-link-copy"><strong>Education quiz</strong><small>Review learner progress and results</small></span>
+                            </button>
                             <button class="admin-menu-link" type="button" data-admin-destination="admin-maintenance-panel">
-                                <span class="admin-menu-link-copy"><strong>Maintenance mode</strong><small>Take pages offline with a notice</small></span>
+                                <span class="admin-menu-link-copy"><strong>Maintenance mode</strong><small>Manage page and quiz access</small></span>
                             </button>
                             <button class="admin-menu-link" type="button" data-admin-destination="admin-market-ticker-card">
                                 <span class="admin-menu-link-copy"><strong>Market ticker</strong><small>Jump to the scrolling market data toggle</small></span>
@@ -1812,6 +1833,16 @@
                     </div>
                 </div>
             </div>
+            <div id="admin-education-panel" class="admin-section-panel" role="tabpanel" hidden>
+                <div class="admin-inbox-heading">
+                    <div><h2>Education quiz attempts</h2><p class="support-note">Review completed attempts and learners currently in progress, including timeout details and explanations.</p></div>
+                    <button class="btn-wallet" type="button" onclick="loadAdminEducationAttempts()">Refresh results</button>
+                </div>
+                <p id="admin-education-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                <div id="admin-education-attempts" class="support-card-list">
+                    <p class="account-chart-empty">Loading quiz attempts…</p>
+                </div>
+            </div>
             <div id="admin-battlepass-panel" class="admin-section-panel" role="tabpanel" hidden>
                 <div id="admin-demo-accounts-card" class="card">
                     <div class="card-title">Standard demo accounts</div>
@@ -2001,6 +2032,12 @@
                     </div>
                     <button id="admin-maintenance-save" class="btn-wallet" type="button">Save maintenance settings</button>
                     <p id="admin-maintenance-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+                </div>
+                <div class="card education-quiz-maintenance">
+                    <div class="card-title">Education quiz access</div>
+                    <p class="support-note">Disabling the quiz blocks learners from starting or continuing an attempt. Existing progress is preserved and becomes available again if re-enabled.</p>
+                    <label class="admin-plan-active"><input id="admin-education-quiz-enabled" type="checkbox" checked> Education quiz enabled</label>
+                    <p id="admin-education-quiz-state" class="support-note" role="status" aria-live="polite">Loading education quiz status…</p>
                 </div>
             </div>
                 </div>

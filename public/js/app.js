@@ -172,6 +172,8 @@ let connectedWallet = null;
         let maintenanceStatuses = {};
         let maintenanceMessage = '';
         let marketTickerEnabled = true;
+        let educationQuizTimer = null;
+        let educationQuizSubmissionPending = false;
         let currentWalletIsAdmin = false;
         let currentWalletIsSupport = false;
         let currentWalletIsBusinessDevelopment = false;
@@ -3505,7 +3507,11 @@ let connectedWallet = null;
                     loadAdminBusinessDevelopmentPromoRequests();
                 }
                 if (document.getElementById('admin-battlepass-panel')?.hidden === false) loadAdminBattlePass();
+                if (document.getElementById('admin-education-panel')?.hidden === false) loadAdminEducationAttempts();
                 if (document.getElementById('admin-maintenance-panel')?.hidden === false) loadAdminMaintenanceSettings();
+            }
+            else if (viewId === 'educationQuizView') {
+                loadEducationQuiz();
             }
             else if (viewId === 'supportStaffView') {
                 switchSupportStaffSection('tickets');
@@ -3565,6 +3571,7 @@ let connectedWallet = null;
                 'admin-support-inbox-panel',
                 'admin-creators-panel',
                 'admin-battlepass-panel',
+                'admin-education-panel',
                 'admin-maintenance-panel'
             ];
             if (!sections.includes(panelId)) return;
@@ -3588,6 +3595,7 @@ let connectedWallet = null;
             }
             if (panelId === 'admin-support-inbox-panel') loadAdminTickets();
             if (panelId === 'admin-battlepass-panel') loadAdminBattlePass();
+            if (panelId === 'admin-education-panel') loadAdminEducationAttempts();
             if (panelId === 'admin-maintenance-panel') loadAdminMaintenanceSettings();
         }
 
@@ -6760,8 +6768,12 @@ let connectedWallet = null;
                 const internActivityNote = document.getElementById('bd-intern-activity-note');
                 if (internActivityNote) internActivityNote.hidden = !currentWalletIsBusinessDevelopmentIntern;
                 const consoleAdminNav = document.getElementById('console-admin-nav-item');
+                const consoleAdminEducationNav = document.getElementById('console-admin-education-nav-item');
+                const consoleAdminMaintenanceNav = document.getElementById('console-admin-maintenance-nav-item');
                 const consoleSupportNav = document.getElementById('console-support-nav-item');
                 if (consoleAdminNav) consoleAdminNav.hidden = !currentWalletIsAdmin;
+                if (consoleAdminEducationNav) consoleAdminEducationNav.hidden = !currentWalletIsAdmin;
+                if (consoleAdminMaintenanceNav) consoleAdminMaintenanceNav.hidden = !currentWalletIsAdmin;
                 if (consoleSupportNav) consoleSupportNav.hidden = !currentWalletIsSupport;
                 const businessDevelopmentNav = document.getElementById('business-development-nav-item');
                 if (businessDevelopmentNav) businessDevelopmentNav.hidden = !currentWalletIsBusinessDevelopment;
@@ -6799,8 +6811,12 @@ let connectedWallet = null;
                 const supportNav = document.getElementById('support-nav-item');
                 if (supportNav) supportNav.hidden = true;
                 const consoleAdminNav = document.getElementById('console-admin-nav-item');
+                const consoleAdminEducationNav = document.getElementById('console-admin-education-nav-item');
+                const consoleAdminMaintenanceNav = document.getElementById('console-admin-maintenance-nav-item');
                 const consoleSupportNav = document.getElementById('console-support-nav-item');
                 if (consoleAdminNav) consoleAdminNav.hidden = true;
+                if (consoleAdminEducationNav) consoleAdminEducationNav.hidden = true;
+                if (consoleAdminMaintenanceNav) consoleAdminMaintenanceNav.hidden = true;
                 if (consoleSupportNav) consoleSupportNav.hidden = true;
                 const businessDevelopmentNav = document.getElementById('business-development-nav-item');
                 if (businessDevelopmentNav) businessDevelopmentNav.hidden = true;
@@ -10642,10 +10658,235 @@ let connectedWallet = null;
             }
         }
 
+        function stopEducationQuizTimer() {
+            if (educationQuizTimer) {
+                clearInterval(educationQuizTimer);
+                educationQuizTimer = null;
+            }
+        }
+
+        function renderEducationQuizReview(attempt) {
+            const container = document.getElementById('education-quiz-content');
+            if (!container) return;
+            const score = attempt.score === null ? 'In progress' : `${attempt.score} / ${attempt.total_questions}`;
+            const answerList = (attempt.answers || []).map(answer => {
+                const response = answer.timed_out
+                    ? 'Timed out — unanswered'
+                    : answer.selected_answer === 'TRUE' ? 'True' : answer.selected_answer === 'FALSE' ? 'False' : 'Not yet answered';
+                const correctness = answer.timed_out || !answer.selected_answer
+                    ? ''
+                    : answer.is_correct ? 'Correct' : 'Incorrect';
+                return `
+                    <article class="education-quiz-review-question">
+                        <h3>${escapeHTML(answer.position)}. ${escapeHTML(answer.question)}</h3>
+                        <p><strong>Your answer:</strong> ${escapeHTML(response)}${correctness ? ` · ${escapeHTML(correctness)}` : ''}</p>
+                        <p><strong>Correct answer:</strong> ${answer.correct_answer === 'TRUE' ? 'True' : 'False'}</p>
+                        <p>${escapeHTML(answer.explanation)}</p>
+                    </article>
+                `;
+            }).join('');
+            container.innerHTML = `
+                <div class="education-quiz-complete">
+                    <h2>${attempt.status === 'COMPLETED' ? 'Attempt complete' : 'Attempt in progress'}</h2>
+                    <p class="education-quiz-score">Score: <strong>${escapeHTML(score)}</strong></p>
+                    ${attempt.status === 'COMPLETED' ? `<button class="btn-wallet" type="button" onclick="startEducationQuiz()">Start another attempt</button>` : ''}
+                </div>
+                <div class="education-quiz-review">${answerList}</div>
+            `;
+        }
+
+        function renderEducationQuizIntro() {
+            const container = document.getElementById('education-quiz-content');
+            if (!container) return;
+            container.innerHTML = `
+                <h2>Ready to begin?</h2>
+                <p>There are 30 questions. Each question has a 45-second timer. The question order and True/False option order are randomized for every attempt.</p>
+                <button class="btn-wallet" type="button" onclick="startEducationQuiz()">Start quiz</button>
+            `;
+        }
+
+        function renderEducationQuizQuestion(attempt) {
+            stopEducationQuizTimer();
+            educationQuizSubmissionPending = false;
+            const container = document.getElementById('education-quiz-content');
+            if (!container) return;
+            const localQuestionExpiresAt = Date.now() + Math.max(0, Number(attempt.question_remaining_ms) || 0);
+            container.innerHTML = `
+                <div class="education-quiz-question-heading">
+                    <span>Question ${attempt.current_position} of ${attempt.total_questions}</span>
+                    <span class="education-quiz-timer" id="education-quiz-timer" role="timer" aria-live="off"></span>
+                </div>
+                <h2 class="education-quiz-question">${escapeHTML(attempt.question.text)}</h2>
+                <div class="education-quiz-options">
+                    ${(attempt.question.options || []).map(option => `
+                        <button class="education-quiz-option" type="button" onclick="submitEducationQuizAnswer('${escapeHTML(option)}', ${attempt.question_position}, '${escapeHTML(attempt.question.id)}', '${escapeHTML(attempt.id)}')">
+                            ${option === 'TRUE' ? 'True' : 'False'}
+                        </button>
+                    `).join('')}
+                </div>
+                <p id="education-quiz-submit-feedback" class="support-feedback" role="status" aria-live="polite"></p>
+            `;
+            const updateTimer = () => {
+                const remainingMs = Math.max(0, localQuestionExpiresAt - Date.now());
+                const timer = document.getElementById('education-quiz-timer');
+                if (timer) timer.textContent = `${Math.ceil(remainingMs / 1000)} seconds remaining`;
+                if (remainingMs <= 0) {
+                    submitEducationQuizAnswer(null, attempt.question_position, attempt.question.id, attempt.id);
+                }
+            };
+            updateTimer();
+            educationQuizTimer = setInterval(updateTimer, 250);
+        }
+
+        async function loadEducationQuiz() {
+            stopEducationQuizTimer();
+            educationQuizSubmissionPending = false;
+            const container = document.getElementById('education-quiz-content');
+            if (!container) return;
+            container.innerHTML = '<p class="account-chart-empty">Checking quiz access…</p>';
+            try {
+                const statusResponse = await walletFetch('/api/education/quiz/status');
+                const status = await readApiJson(statusResponse, '/api/education/quiz/status');
+                if (!statusResponse.ok) throw new Error(status.error || 'Unable to check quiz access.');
+                if (!status.enabled) {
+                    container.innerHTML = '<h2>Quiz unavailable</h2><p>An administrator has disabled quiz access. Your saved progress remains in place.</p>';
+                    return;
+                }
+                if (!status.has_in_progress && !status.has_completed) {
+                    renderEducationQuizIntro();
+                    return;
+                }
+                const currentResponse = await walletFetch('/api/education/quiz/current');
+                const current = await readApiJson(currentResponse, '/api/education/quiz/current');
+                if (!currentResponse.ok) throw new Error(current.error || 'Unable to load quiz progress.');
+                if (!current.attempt) {
+                    renderEducationQuizIntro();
+                } else if (current.attempt.status === 'COMPLETED') {
+                    renderEducationQuizReview(current.attempt);
+                } else {
+                    renderEducationQuizQuestion(current.attempt);
+                }
+            } catch (error) {
+                console.error('Unable to load education quiz:', error);
+                container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+            }
+        }
+
+        async function startEducationQuiz() {
+            if (educationQuizSubmissionPending) return;
+            educationQuizSubmissionPending = true;
+            const container = document.getElementById('education-quiz-content');
+            if (container) container.innerHTML = '<p class="account-chart-empty">Starting quiz…</p>';
+            try {
+                const response = await walletFetch('/api/education/quiz/start', { method: 'POST' });
+                const data = await readApiJson(response, '/api/education/quiz/start');
+                if (!response.ok) throw new Error(data.error || 'Unable to start the quiz.');
+                if (data.attempt?.status === 'COMPLETED') renderEducationQuizReview(data.attempt);
+                else renderEducationQuizQuestion(data.attempt);
+            } catch (error) {
+                console.error('Unable to start education quiz:', error);
+                if (container) container.innerHTML = `<p class="support-feedback">${escapeHTML(error.message)}</p>`;
+                educationQuizSubmissionPending = false;
+            }
+        }
+
+        async function submitEducationQuizAnswer(answer, questionPosition, questionId, attemptId) {
+            if (educationQuizSubmissionPending) return;
+            educationQuizSubmissionPending = true;
+            stopEducationQuizTimer();
+            const feedback = document.getElementById('education-quiz-submit-feedback');
+            if (feedback) feedback.textContent = answer === null ? 'Time expired. Recording this question as unanswered…' : 'Saving answer…';
+            document.querySelectorAll('#education-quiz-content .education-quiz-option').forEach(button => {
+                button.disabled = true;
+            });
+            try {
+                const response = await walletFetch('/api/education/quiz/answer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        answer,
+                        attempt_id: attemptId,
+                        question_position: questionPosition,
+                        question_id: questionId
+                    })
+                });
+                const data = await readApiJson(response, '/api/education/quiz/answer');
+                if (!response.ok) throw new Error(data.error || 'Unable to save this answer.');
+                if (data.attempt?.status === 'COMPLETED') renderEducationQuizReview(data.attempt);
+                else renderEducationQuizQuestion(data.attempt);
+            } catch (error) {
+                console.error('Unable to submit education quiz answer:', error);
+                const container = document.getElementById('education-quiz-content');
+                if (container) container.innerHTML = `<h2>Quiz paused</h2><p class="support-feedback">${escapeHTML(error.message)}</p><button class="btn-wallet" type="button" onclick="loadEducationQuiz()">Check quiz status</button>`;
+                educationQuizSubmissionPending = false;
+            }
+        }
+
+        async function loadAdminEducationAttempts() {
+            if (!currentWalletIsAdmin) return;
+            const container = document.getElementById('admin-education-attempts');
+            const feedback = document.getElementById('admin-education-feedback');
+            if (!container) return;
+            if (feedback) feedback.textContent = 'Loading attempts…';
+            try {
+                const response = await walletFetch('/api/admin/education/attempts');
+                const data = await readApiJson(response, '/api/admin/education/attempts');
+                if (!response.ok) throw new Error(data.error || 'Unable to load quiz attempts.');
+                if (!data.attempts?.length) {
+                    container.innerHTML = '<p class="account-chart-empty">No education quiz attempts yet.</p>';
+                    if (feedback) feedback.textContent = '';
+                    return;
+                }
+                container.innerHTML = data.attempts.map(attempt => {
+                    const displayName = attempt.username ? `@${attempt.username}` : 'No username set';
+                    const score = attempt.status === 'COMPLETED'
+                        ? `${attempt.score} / ${attempt.total_questions}`
+                        : `${attempt.answered_count} / ${attempt.total_questions} answered`;
+                    const ipMatch = attempt.ip_match_wallet_count > 1
+                        ? `Server-observed IP fingerprint matches ${attempt.ip_match_wallet_count} wallets.`
+                        : 'No other wallet attempt shares this server-observed IP fingerprint.';
+                    const answers = attempt.answers.map(answer => {
+                        const response = answer.timed_out
+                            ? 'Timed out — unanswered'
+                            : answer.selected_answer === 'TRUE' ? 'True' : answer.selected_answer === 'FALSE' ? 'False' : 'Not yet answered';
+                        const correctness = answer.timed_out || !answer.selected_answer
+                            ? ''
+                            : answer.is_correct ? ' · Correct' : ' · Incorrect';
+                        return `
+                            <article class="education-quiz-review-question">
+                                <h4>${escapeHTML(answer.position)}. ${escapeHTML(answer.question)}</h4>
+                                <p><strong>Answer:</strong> ${escapeHTML(response)}${escapeHTML(correctness)}</p>
+                                ${answer.submitted_at ? `<p><strong>Explanation:</strong> ${escapeHTML(answer.explanation)}</p>` : ''}
+                            </article>
+                        `;
+                    }).join('');
+                    return `
+                        <article class="education-quiz-admin-attempt">
+                            <div class="education-quiz-admin-heading">
+                                <div><h3>${escapeHTML(displayName)}</h3><code>${escapeHTML(attempt.wallet_address)}</code></div>
+                                <strong>${attempt.status === 'COMPLETED' ? 'Completed' : 'In progress'}</strong>
+                            </div>
+                            <p><strong>Score / progress:</strong> ${escapeHTML(score)}</p>
+                            <p><strong>Started:</strong> ${escapeHTML(new Date(attempt.started_at).toLocaleString())}${attempt.completed_at ? ` · <strong>Completed:</strong> ${escapeHTML(new Date(attempt.completed_at).toLocaleString())}` : ''}</p>
+                            <p>${escapeHTML(ipMatch)}</p>
+                            <details><summary>Review ${attempt.answers.length} recorded question${attempt.answers.length === 1 ? '' : 's'}</summary>${answers}</details>
+                        </article>
+                    `;
+                }).join('');
+                if (feedback) feedback.textContent = `${data.attempts.length} attempt${data.attempts.length === 1 ? '' : 's'} loaded.`;
+            } catch (error) {
+                console.error('Unable to load admin education quiz results:', error);
+                if (feedback) feedback.textContent = error.message;
+                container.innerHTML = '<p class="support-feedback">Quiz attempts could not be loaded.</p>';
+            }
+        }
+
         async function loadAdminMaintenanceSettings() {
             const container = document.getElementById('admin-maintenance-pages');
             const message = document.getElementById('admin-maintenance-message');
             const feedback = document.getElementById('admin-maintenance-feedback');
+            const quizEnabled = document.getElementById('admin-education-quiz-enabled');
+            const quizState = document.getElementById('admin-education-quiz-state');
             if (!container) return;
             if (feedback) feedback.textContent = 'Loading maintenance settings...';
             try {
@@ -10664,6 +10905,10 @@ let connectedWallet = null;
                 const marketTickerToggle = document.getElementById('admin-maintenance-market-ticker');
                 if (marketTickerToggle) marketTickerToggle.checked = data.market_ticker_enabled !== false;
                 if (message) message.value = data.outage_message || '';
+                if (quizEnabled) quizEnabled.checked = data.education_quiz_enabled !== false;
+                if (quizState) quizState.textContent = data.education_quiz_enabled === false
+                    ? 'Education quiz is disabled. Learners cannot start or continue attempts.'
+                    : 'Education quiz is enabled for wallet-authenticated learners.';
                 if (feedback) feedback.textContent = '';
             } catch (error) {
                 console.error(error);
@@ -10675,6 +10920,8 @@ let connectedWallet = null;
             const container = document.getElementById('admin-maintenance-pages');
             const message = document.getElementById('admin-maintenance-message')?.value.trim() || '';
             const feedback = document.getElementById('admin-maintenance-feedback');
+            const educationQuizEnabled = document.getElementById('admin-education-quiz-enabled')?.checked !== false;
+            const quizState = document.getElementById('admin-education-quiz-state');
             const offlinePages = Array.from(container?.querySelectorAll('input[type="checkbox"]:checked') || [])
                 .map(input => input.value);
             if (offlinePages.length && !message) {
@@ -10692,12 +10939,16 @@ let connectedWallet = null;
                         ...authorization,
                         offline_pages: offlinePages,
                         outage_message: message,
-                        market_ticker_enabled: document.getElementById('admin-maintenance-market-ticker')?.checked !== false
+                        market_ticker_enabled: document.getElementById('admin-maintenance-market-ticker')?.checked !== false,
+                        education_quiz_enabled: educationQuizEnabled
                     })
                 });
                 const data = await readAdminApiResponse(response, '/api/admin/maintenance/save');
                 if (!response.ok) throw new Error(data.error || 'Unable to save maintenance settings.');
                 await loadMaintenanceStatus();
+                if (quizState) quizState.textContent = educationQuizEnabled
+                    ? 'Education quiz is enabled for wallet-authenticated learners.'
+                    : 'Education quiz is disabled. Learners cannot start or continue attempts.';
                 if (feedback) feedback.textContent = offlinePages.length
                     ? `Maintenance enabled for ${offlinePages.length} ${offlinePages.length === 1 ? 'page' : 'pages'}.`
                     : 'Maintenance settings saved. All selected services are online.';

@@ -1,4 +1,5 @@
 const sqlite3 = require('sqlite3').verbose();
+const crypto = require('crypto');
 const path = require('path');
 
 const dbPath = process.env.DATABASE_PATH
@@ -831,6 +832,45 @@ function initTables() {
       `INSERT OR IGNORE INTO site_feature_settings (feature_key, is_enabled)
        VALUES ('market_ticker', 1)`
     );
+
+    db.run(`CREATE TABLE IF NOT EXISTS education_quiz_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      enabled INTEGER NOT NULL DEFAULT 1,
+      ip_hash_key TEXT NOT NULL
+    )`);
+    db.run(
+      'INSERT OR IGNORE INTO education_quiz_settings (id, enabled, ip_hash_key) VALUES (1, 1, ?)',
+      [crypto.randomBytes(32).toString('hex')]
+    );
+    db.run(`CREATE TABLE IF NOT EXISTS education_quiz_attempts (
+      id TEXT PRIMARY KEY,
+      wallet_address TEXT NOT NULL,
+      ip_fingerprint TEXT NOT NULL,
+      question_order_json TEXT NOT NULL,
+      current_position INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'IN_PROGRESS' CHECK(status IN ('IN_PROGRESS', 'COMPLETED')),
+      score INTEGER,
+      started_at INTEGER NOT NULL,
+      completed_at INTEGER
+    )`);
+    db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_education_quiz_one_active_attempt
+      ON education_quiz_attempts(wallet_address) WHERE status = 'IN_PROGRESS'`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_education_quiz_attempts_started ON education_quiz_attempts(started_at DESC)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_education_quiz_attempts_ip_fingerprint ON education_quiz_attempts(ip_fingerprint)');
+    db.run(`CREATE TABLE IF NOT EXISTS education_quiz_answers (
+      attempt_id TEXT NOT NULL,
+      question_position INTEGER NOT NULL,
+      question_id TEXT NOT NULL,
+      option_order_json TEXT NOT NULL,
+      selected_answer TEXT CHECK(selected_answer IN ('TRUE', 'FALSE') OR selected_answer IS NULL),
+      timed_out INTEGER NOT NULL DEFAULT 0 CHECK(timed_out IN (0, 1)),
+      started_at INTEGER NOT NULL,
+      submitted_at INTEGER,
+      elapsed_ms INTEGER,
+      PRIMARY KEY(attempt_id, question_position),
+      FOREIGN KEY(attempt_id) REFERENCES education_quiz_attempts(id) ON DELETE CASCADE
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS idx_education_quiz_answers_attempt_position ON education_quiz_answers(attempt_id, question_position)');
 
     db.run(`CREATE TABLE IF NOT EXISTS battlepass_plan_rewards (
       plan_id INTEGER PRIMARY KEY,
