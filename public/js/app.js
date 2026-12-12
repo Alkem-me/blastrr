@@ -1559,14 +1559,14 @@ let connectedWallet = null;
                 },
                 rightPriceScale: { borderColor: LIVE_CHART_THEME.border },
                 handleScroll: {
-                    mouseWheel: true,
+                    mouseWheel: false,
                     pressedMouseMove: true,
                     horzTouchDrag: true,
                     vertTouchDrag: true
                 },
                 handleScale: {
                     axisPressedMouseMove: { time: true, price: true },
-                    mouseWheel: false,
+                    mouseWheel: true,
                     pinch: true
                 },
                 timeScale: {
