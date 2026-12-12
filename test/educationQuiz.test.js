@@ -85,5 +85,6 @@ test('new quiz attempts show the training presentation and require exam readines
   assert.match(appJs, /id="education-quiz-ready-confirmation" type="checkbox"/);
   assert.match(appJs, /id="education-quiz-start-button" class="btn-wallet" type="button" disabled/);
   assert.match(appJs, /startButton\.disabled = !confirmation\.checked/);
+  assert.match(appJs, /startButton\?\.addEventListener\('click', startEducationQuiz\)/);
   assert.match(appJs, /onclick="renderEducationQuizIntro\(\)">Start another attempt/);
 });

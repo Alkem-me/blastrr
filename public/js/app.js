@@ -10742,6 +10742,7 @@ let connectedWallet = null;
             confirmation?.addEventListener('change', () => {
                 if (startButton) startButton.disabled = !confirmation.checked;
             });
+            startButton?.addEventListener('click', startEducationQuiz);
         }
 
         function renderEducationQuizQuestion(attempt) {
