@@ -197,6 +197,26 @@
             box-shadow: 0 0 42px rgba(106, 45, 170, 0.2);
             color: var(--text-primary);
         }
+        .wallet-safety-dialog { width: min(100%, 620px); height: auto; max-height: min(90vh, 760px); }
+        .wallet-safety-content {
+            min-height: 0;
+            padding: 18px;
+            overflow-y: auto;
+            border: 1px solid rgba(190, 153, 255, 0.14);
+            border-radius: 12px;
+            background: rgba(0, 0, 0, 0.3);
+            color: #d3cede;
+            font-size: 13px;
+            line-height: 1.65;
+            overscroll-behavior: contain;
+        }
+        .wallet-safety-content h2 { margin: 0 0 8px; color: #e9d5ff; font-size: 15px; }
+        .wallet-safety-content h2:not(:first-child) { margin-top: 20px; }
+        .wallet-safety-content p { margin: 0; }
+        .wallet-safety-dialog .wallet-login-button { width: 100%; margin-top: 8px; }
+        .wallet-safety-dialog .wallet-login-button:disabled { cursor: not-allowed; box-shadow: none; }
+        .wallet-safety-dialog .disclaimer-controls { padding-top: 8px; }
+        .wallet-safety-dialog #wallet-safety-feedback { margin: 8px 0 0; }
         .disclaimer-header { flex: 0 0 auto; padding-bottom: 16px; }
         .disclaimer-header .wallet-login-eyebrow { margin-top: 0; }
         .disclaimer-header h1 { margin: 8px 0; color: #f8fafc; font-family: "Orbitron", ui-sans-serif, sans-serif; font-size: clamp(20px, 3vw, 29px); font-style: italic; }
@@ -237,7 +257,9 @@
             .disclaimer-header { padding-bottom: 10px; }
             .disclaimer-header .wallet-login-copy { font-size: 12px; }
             .disclaimer-scroll-area { padding: 13px; font-size: 12px; }
+            .wallet-safety-content { padding: 13px; font-size: 12px; }
             .disclaimer-scroll-area h2 { font-size: 14px; }
+            .wallet-safety-content h2 { font-size: 14px; }
             .disclaimer-checkbox { font-size: 12px; }
         }
         

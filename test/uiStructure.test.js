@@ -258,8 +258,8 @@ test('admin can toggle maintenance for each public page and set an outage messag
 });
 
 test('trading terminal HTML loads its external stylesheet and application script', () => {
-  assert.match(appHtml, /href="\/css\/app\.css\?v=20261210-bd-sales-management"/);
-  assert.match(appHtml, /src="\/js\/app\.js\?v=20261210-bd-sales-management" defer/);
+  assert.match(appHtml, /href="\/css\/app\.css\?v=20261212-wallet-safety"/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261212-wallet-safety" defer/);
   assert.doesNotMatch(appHtml, /<style[\s>]/i);
   assert.doesNotMatch(appHtml, /<script>\s*[\s\S]*?\bfunction\s/m);
   assert.match(appHtml, /id="nav-menu"/);
@@ -300,9 +300,9 @@ test('trading terminal keeps market status and chart controls on one line withou
 });
 
 test('trading console matches the reference layout with a chart toolbar, market sidebar, and Forex details', () => {
-  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261210-bd-sales-management"/);
+  assert.match(appHtml, /<link rel="stylesheet" href="\/css\/app\.css\?v=20261212-wallet-safety"/);
   assert.match(appHtml, /<body class="auth-locked trading-console-active">/);
-  assert.match(appHtml, /src="\/js\/app\.js\?v=20261210-bd-sales-management"/);
+  assert.match(appHtml, /src="\/js\/app\.js\?v=20261212-wallet-safety"/);
   assert.match(appHtml, /class="console-navigation"/);
   assert.match(appHtml, /switchDashboardSection\('withdrawals'\)/);
   assert.match(appHtml, /switchDashboardSection\('payments'\)/);
@@ -613,9 +613,9 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
   assert.match(appJs, /up: '#72f0c3'/);
   assert.match(appJs, /down: '#ff638e'/);
   assert.match(appJs, /background: \{ color: LIVE_CHART_THEME\.background \}/);
-  assert.match(appJs, /handleScroll: \{[\s\S]*?mouseWheel: false,[\s\S]*?pressedMouseMove: true,[\s\S]*?horzTouchDrag: true,[\s\S]*?vertTouchDrag: true/);
+  assert.match(appJs, /handleScroll: \{[\s\S]*?mouseWheel: true,[\s\S]*?pressedMouseMove: true,[\s\S]*?horzTouchDrag: true,[\s\S]*?vertTouchDrag: true/);
   assert.match(appJs, /handleScale: \{[\s\S]*?axisPressedMouseMove: \{ time: true, price: true \},[\s\S]*?mouseWheel: true,[\s\S]*?pinch: true/);
-  assert.match(appHtml, /title="Scroll to zoom around the pointer; drag the chart to pan, the right axis to zoom prices, or the bottom axis to widen or narrow candles"/);
+  assert.match(appHtml, /title="Scroll anywhere over the chart, bottom axis, or right axis to zoom; horizontal trackpad scroll pans"/);
   assert.match(appJs, /shiftVisibleRangeOnNewBar: false/);
   assert.match(appJs, /tickMarkFormatter: formatChartAxisTime/);
   assert.match(appJs, /function formatChartAxisTime\(time, tickMarkType\)/);
@@ -704,8 +704,15 @@ test('terminal stays black and locked until a signed wallet session is establish
   assert.match(appHtml, /<header hidden>/);
   assert.match(appHtml, /<main hidden>/);
   assert.match(appHtml, /onclick="connectWallet\(\)">Connect wallet &amp; sign in/);
+  assert.match(appHtml, /id="wallet-safety-gate"[^>]*aria-modal="true"[^>]*hidden/);
+  assert.match(appHtml, /We strongly recommend creating a new wallet used only for Blastrr/);
+  assert.match(appHtml, /Do not reuse it on other websites or services/);
+  assert.match(appHtml, /Blastrr does not custody or control your wallet, keys, or third-party wallet provider/);
+  assert.match(appHtml, /id="wallet-safety-acknowledge" type="checkbox"/);
+  assert.match(appHtml, /id="wallet-safety-continue"[^>]*disabled/);
   assert.match(appHtml, /id="disclaimer-gate"[^>]*hidden/);
-  assert.match(appHtml, /id="disclaimer-scroll-area"/);
+  assert.match(appHtml, /id="disclaimer-scroll-area"[^>]*aria-label="Simulated Trading, Wallet Security, and Liability Terms"/);
+  assert.match(appHtml, /<h2>Wallet Security and Responsibility<\/h2>[\s\S]*?Blastrr is not liable for losses caused by a compromised wallet or device/);
   assert.match(appHtml, /id="disclaimer-accept-terms" type="checkbox" disabled/);
   assert.match(appHtml, /id="disclaimer-simulated-funds" type="checkbox" disabled/);
   assert.match(appHtml, /id="disclaimer-remember" type="checkbox" checked/);
@@ -717,8 +724,11 @@ test('terminal stays black and locked until a signed wallet session is establish
   assert.match(appHtml, /built-in copy feature between accounts that you personally own and control/);
   assert.match(appHtml, /reward is not guaranteed/);
   assert.doesNotMatch(appHtml, /No Guarantee or Promise of Payment|Hindsight Bias/i);
-  assert.match(appJs, /const DISCLAIMER_VERSION = '2026-11-17-v2'/);
-  assert.match(serverJs, /const DISCLAIMER_VERSION = '2026-11-17-v2'/);
+  assert.match(appJs, /const DISCLAIMER_VERSION = '2026-12-12-v3'/);
+  assert.match(serverJs, /const DISCLAIMER_VERSION = '2026-12-12-v3'/);
+  assert.match(appJs, /async function connectWallet\(\) \{[\s\S]*?requestWalletSafetyNotice\(connectWallet\)/);
+  assert.match(appJs, /async function connectNewWallet\(\) \{[\s\S]*?requestWalletSafetyNotice\(connectNewWallet\)/);
+  assert.match(appJs, /function acceptWalletSafetyNotice\(\)[\s\S]*?walletSafetyPromptAccepted = true;[\s\S]*?localStorage\.setItem\(WALLET_SAFETY_CONSENT_KEY, '2026-12-12-v1'\)[\s\S]*?action\(\)/);
   assert.match(appCss, /body\.auth-locked[^}]*background:\s*#000/);
   assert.match(appJs, /if \(!dashboardAuthenticated \|\| !walletSessionToken \|\|[\s\S]*?lockDashboard\(\);[\s\S]*?return;/);
   assert.match(appJs, /await ensureWalletSession\(\);[\s\S]*?walletFetch\('\/api\/user\/disclaimer-consent'\)[\s\S]*?if \(consent\.accepted && consent\.version === DISCLAIMER_VERSION\)[\s\S]*?continueAfterDisclaimer\(\)/);

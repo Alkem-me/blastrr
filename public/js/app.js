@@ -138,6 +138,8 @@ let connectedWallet = null;
         let dashboardInitialized = false;
         let dashboardAuthenticated = false;
         let disclaimerGateMode = 'login';
+        let walletSafetyPromptAccepted = false;
+        let pendingWalletConnectionAction = null;
         let pendingPurchaseDisclaimer = null;
         let profileOnboardingPending = false;
         let walletOnboardingRequired = false;
@@ -242,7 +244,8 @@ let connectedWallet = null;
             USDC: { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 }
         };
         const SOLANA_RPC_URL = 'https://api.mainnet-beta.solana.com';
-        const DISCLAIMER_VERSION = '2026-11-17-v2';
+        const DISCLAIMER_VERSION = '2026-12-12-v3';
+        const WALLET_SAFETY_CONSENT_KEY = 'blastrr-wallet-safety-consent-v1';
 
         function escapeHTML(value) {
             return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -1559,7 +1562,7 @@ let connectedWallet = null;
                 },
                 rightPriceScale: { borderColor: LIVE_CHART_THEME.border },
                 handleScroll: {
-                    mouseWheel: false,
+                    mouseWheel: true,
                     pressedMouseMove: true,
                     horzTouchDrag: true,
                     vertTouchDrag: true
@@ -6047,6 +6050,63 @@ let connectedWallet = null;
             return window.ethereum?.providers ? window.ethereum.providers.find(p => p.isMetaMask) || window.ethereum.providers[0] : window.ethereum;
         }
 
+        function hasAcceptedWalletSafetyNotice() {
+            if (walletSafetyPromptAccepted) return true;
+            try {
+                walletSafetyPromptAccepted = window.localStorage.getItem(WALLET_SAFETY_CONSENT_KEY) === '2026-12-12-v1';
+            } catch (error) {
+                console.warn('Unable to read wallet safety notice acceptance:', error);
+            }
+            return walletSafetyPromptAccepted;
+        }
+
+        function requestWalletSafetyNotice(action) {
+            if (hasAcceptedWalletSafetyNotice()) return false;
+            const gate = document.getElementById('wallet-safety-gate');
+            const checkbox = document.getElementById('wallet-safety-acknowledge');
+            const button = document.getElementById('wallet-safety-continue');
+            if (!gate || !checkbox || !button) {
+                console.error('Wallet safety notice is unavailable; wallet connection was blocked.');
+                setWalletLoginStatus('Unable to show the wallet safety notice. Refresh the page before connecting.');
+                return true;
+            }
+            pendingWalletConnectionAction = action;
+            checkbox.checked = false;
+            button.disabled = true;
+            gate.hidden = false;
+            checkbox.focus();
+            return true;
+        }
+
+        function updateWalletSafetyNoticeState() {
+            const checkbox = document.getElementById('wallet-safety-acknowledge');
+            const button = document.getElementById('wallet-safety-continue');
+            if (button) button.disabled = checkbox?.checked !== true;
+        }
+
+        function cancelWalletSafetyNotice() {
+            const gate = document.getElementById('wallet-safety-gate');
+            if (gate) gate.hidden = true;
+            pendingWalletConnectionAction = null;
+            document.getElementById('wallet-login-button')?.focus();
+        }
+
+        function acceptWalletSafetyNotice() {
+            const checkbox = document.getElementById('wallet-safety-acknowledge');
+            const gate = document.getElementById('wallet-safety-gate');
+            if (checkbox?.checked !== true || !gate) return;
+            walletSafetyPromptAccepted = true;
+            try {
+                window.localStorage.setItem(WALLET_SAFETY_CONSENT_KEY, '2026-12-12-v1');
+            } catch (error) {
+                console.warn('Unable to persist wallet safety notice acceptance:', error);
+            }
+            gate.hidden = true;
+            const action = pendingWalletConnectionAction;
+            pendingWalletConnectionAction = null;
+            if (typeof action === 'function') action();
+        }
+
         function setWalletLoginStatus(message, signing = false) {
             const button = document.getElementById('wallet-login-button');
             const status = document.getElementById('wallet-login-status');
@@ -6070,11 +6130,14 @@ let connectedWallet = null;
             const header = document.querySelector('body > header');
             const main = document.querySelector('main');
             const gate = document.getElementById('wallet-login-gate');
+            const walletSafetyGate = document.getElementById('wallet-safety-gate');
             const disclaimerGate = document.getElementById('disclaimer-gate');
             if (header) header.hidden = true;
             if (main) main.hidden = true;
             if (gate) gate.hidden = false;
+            if (walletSafetyGate) walletSafetyGate.hidden = true;
             if (disclaimerGate) disclaimerGate.hidden = true;
+            pendingWalletConnectionAction = null;
             setWalletLoginStatus(message);
         }
 
@@ -6088,11 +6151,13 @@ let connectedWallet = null;
             const header = document.querySelector('body > header');
             const main = document.querySelector('main');
             const loginGate = document.getElementById('wallet-login-gate');
+            const walletSafetyGate = document.getElementById('wallet-safety-gate');
             const disclaimerGate = document.getElementById('disclaimer-gate');
             const scrollArea = document.getElementById('disclaimer-scroll-area');
             if (header) header.hidden = true;
             if (main) main.hidden = true;
             if (loginGate) loginGate.hidden = true;
+            if (walletSafetyGate) walletSafetyGate.hidden = true;
             if (disclaimerGate) disclaimerGate.hidden = false;
             if (scrollArea) scrollArea.scrollTop = 0;
             ['disclaimer-accept-terms', 'disclaimer-simulated-funds'].forEach(id => {
@@ -6116,7 +6181,7 @@ let connectedWallet = null;
             const title = document.getElementById('disclaimer-title');
             if (title) title.textContent = mode === 'purchase'
                 ? 'Review Terms Before Purchase'
-                : onboarding ? 'Step 1: Simulated Trading Terms & Rules' : 'Simulated Trading Terms & Rules';
+                : onboarding ? 'Step 1: Platform Terms & Wallet Security' : 'Platform Terms, Wallet Security & Liability';
             const copy = document.querySelector('.disclaimer-header .wallet-login-copy');
             if (copy) copy.textContent = mode === 'purchase'
                 ? 'Review the terms for this purchase. You must reach the end and confirm both acknowledgements each time you buy.'
@@ -6346,6 +6411,7 @@ let connectedWallet = null;
         }
 
         async function connectWallet() {
+            if (requestWalletSafetyNotice(connectWallet)) return;
             const walletType = document.getElementById('wallet-login-type')?.value || 'EVM';
             const walletName = document.getElementById('wallet-login-solana-provider')?.value || 'phantom';
             try {
@@ -6400,6 +6466,7 @@ let connectedWallet = null;
         }
 
         async function connectNewWallet() {
+            if (requestWalletSafetyNotice(connectNewWallet)) return;
             const walletType = document.getElementById('wallet-add-type')?.value || 'EVM';
             const walletName = document.getElementById('wallet-add-solana-provider')?.value || 'phantom';
             try {

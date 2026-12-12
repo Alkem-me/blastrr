@@ -82,7 +82,7 @@ const SOLANA_TOKEN_ADDRESSES = {
   USDC: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
 };
 const SOLANA_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-const DISCLAIMER_VERSION = '2026-11-17-v2';
+const DISCLAIMER_VERSION = '2026-12-12-v3';
 const MAINTENANCE_PAGE_IDS = ['home', 'trade', 'accounts', 'copytrading', 'leaderboard', 'blastrrpass', 'profile', 'plans', 'faq', 'docs'];
 
 // --- SUPPORTED EVM CHAINS CONFIGURATION ---

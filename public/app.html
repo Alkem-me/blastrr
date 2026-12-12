@@ -7,7 +7,7 @@
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="/css/app.css?v=20261210-bd-sales-management">
+    <link rel="stylesheet" href="/css/app.css?v=20261212-wallet-safety">
 </head>
 <body class="auth-locked trading-console-active">
     <section id="wallet-login-gate" class="wallet-login-gate" aria-labelledby="wallet-login-title">
@@ -33,14 +33,37 @@
         <button id="wallet-login-button" class="wallet-login-button" type="button" onclick="connectWallet()">Connect wallet &amp; sign in</button>
         <p id="wallet-login-status" class="wallet-login-status" role="status" aria-live="polite"></p>
     </section>
+    <section id="wallet-safety-gate" class="disclaimer-gate wallet-safety-gate" role="dialog" aria-modal="true" aria-labelledby="wallet-safety-title" hidden>
+        <div class="disclaimer-dialog wallet-safety-dialog">
+            <div class="disclaimer-header">
+                <p class="wallet-login-eyebrow">BEFORE CONNECTING</p>
+                <h1 id="wallet-safety-title">Protect your wallet</h1>
+                <p class="wallet-login-copy">Take a moment to review these wallet-safety recommendations before opening your wallet.</p>
+            </div>
+            <div class="wallet-safety-content">
+                <h2>Use a dedicated wallet</h2>
+                <p>We strongly recommend creating a new wallet used only for Blastrr. Do not reuse it on other websites or services, and do not connect a wallet holding assets you want to keep secure. A separate wallet can reduce exposure but cannot eliminate risk.</p>
+                <h2>Keep your wallet under your control</h2>
+                <p>Never share your recovery phrase or private keys with anyone, including Blastrr staff. Store your recovery phrase securely offline. Only approve wallet requests you understand; connecting or signing in should never require you to reveal your recovery phrase or private keys.</p>
+                <h2>Wallet responsibility</h2>
+                <p>Blastrr does not custody or control your wallet, keys, or third-party wallet provider. To the extent permitted by law, Blastrr is not responsible for losses caused by compromised wallets or devices, actions you approve, incorrect transfers, third-party services, or blockchain/network failures. This notice does not exclude or limit any liability or rights that applicable law does not allow to be excluded or limited.</p>
+            </div>
+            <div class="disclaimer-controls">
+                <label class="disclaimer-checkbox"><input id="wallet-safety-acknowledge" type="checkbox" onchange="updateWalletSafetyNoticeState()"> <span>I have read and understand this wallet-safety and responsibility notice.</span></label>
+                <button id="wallet-safety-continue" class="wallet-login-button" type="button" onclick="acceptWalletSafetyNotice()" disabled>Continue to wallet</button>
+                <button id="wallet-safety-cancel" class="disclaimer-cancel-button" type="button" onclick="cancelWalletSafetyNotice()">Cancel</button>
+                <p id="wallet-safety-feedback" class="wallet-login-status" role="status" aria-live="polite"></p>
+            </div>
+        </div>
+    </section>
     <section id="disclaimer-gate" class="disclaimer-gate" aria-labelledby="disclaimer-title" hidden>
         <div class="disclaimer-dialog">
             <div class="disclaimer-header">
                 <p class="wallet-login-eyebrow">BEFORE YOU CONTINUE</p>
-                <h1 id="disclaimer-title">Simulated Trading Terms &amp; Rules</h1>
+                <h1 id="disclaimer-title">Platform Terms, Wallet Security &amp; Liability</h1>
                 <p class="wallet-login-copy">Read to the end and confirm both acknowledgements to unlock your dashboard.</p>
             </div>
-            <div id="disclaimer-scroll-area" class="disclaimer-scroll-area" tabindex="0" aria-label="Simulated Trading Terms and Rules">
+            <div id="disclaimer-scroll-area" class="disclaimer-scroll-area" tabindex="0" aria-label="Simulated Trading, Wallet Security, and Liability Terms">
                 <h2>Platform and Simulated Trading</h2>
                 <p>Blastrr provides a simulated trading and evaluation platform. Orders placed in Blastrr accounts are simulated; they are not sent to an exchange or used to trade real market capital. Account balances, equity, buying power, and trading results are virtual figures, not cash deposits or withdrawable account balances. Account purchase fees, where applicable, are real payments and are separate from simulated balances.</p>
                 <p>Market data, platform tools, and educational materials are for general information only. They are not investment, financial, or trading advice, recommendations, or offers to buy or sell any financial instrument. Simulated execution may differ from live execution due to spreads, liquidity, slippage, latency, data delays, or provider outages. Simulated results do not predict or guarantee future performance.</p>
@@ -64,13 +87,15 @@
 
                 <h2>General Risk and User Submissions</h2>
                 <p>Live trading outside Blastrr involves substantial risk and may result in the loss of all capital committed. Blastrr's simulated results involve no live-market execution and should not be relied on as a record of live trading performance. You are responsible for ensuring that your use of the platform complies with laws applicable to you.</p>
+                <h2>Wallet Security and Responsibility</h2>
+                <p>We recommend using a dedicated wallet only for Blastrr and not reusing it on other websites or services. Blastrr does not custody or control your wallet, private keys, recovery phrase, third-party wallet provider, or blockchain network. You are responsible for securing your wallet and device and reviewing any request before approving it. To the extent permitted by applicable law, Blastrr is not liable for losses caused by a compromised wallet or device, actions you approve, incorrect transfers, third-party services, or blockchain/network failures. Nothing in these terms excludes or limits liability or rights that applicable law does not allow to be excluded or limited.</p>
                 <p>Testimonials, feedback, or metrics presented across Blastrr or third-party review channels reflect individual experiences in a simulated environment. They are not representative of all participants and are not promises or guarantees of results or rewards.</p>
                 <p>These platform terms supplement the applicable plan rules. If the rules or plan terms change, the version presented for acceptance governs your continued access and purchase eligibility.</p>
-                <p class="disclaimer-end-marker"><strong>End of Simulated Trading Terms &amp; Rules</strong></p>
+                <p class="disclaimer-end-marker"><strong>End of Platform Terms, Wallet Security, and Liability</strong></p>
             </div>
             <div class="disclaimer-controls">
                 <p id="disclaimer-scroll-hint" class="wallet-login-status" role="status">Scroll to the end of the terms to enable the acknowledgements.</p>
-                <label class="disclaimer-checkbox"><input id="disclaimer-accept-terms" type="checkbox" disabled> <span>I have read, understood, and agree to the Simulated Trading Terms &amp; Rules.</span></label>
+                <label class="disclaimer-checkbox"><input id="disclaimer-accept-terms" type="checkbox" disabled> <span>I have read, understood, and agree to the Platform Terms, Wallet Security Responsibilities, and Liability Disclaimer.</span></label>
                 <label class="disclaimer-checkbox"><input id="disclaimer-simulated-funds" type="checkbox" disabled> <span>I understand that Blastrr trading is simulated and that passing an evaluation or receiving a reward is not guaranteed.</span></label>
                 <label class="disclaimer-checkbox disclaimer-remember"><input id="disclaimer-remember" type="checkbox" checked> <span>Remember my selection for this wallet.</span></label>
                 <button id="disclaimer-continue-button" class="wallet-login-button" type="button" disabled>Agree and continue</button>
@@ -393,7 +418,7 @@
                         <div class="chart-display-layout">
                         <div id="chart-drawing-toolbar" class="chart-drawing-toolbar" role="toolbar" aria-label="Chart drawing tools">
                             <span class="chart-drawing-toolbar-label sr-only">Draw</span>
-                            <button type="button" class="chart-drawing-tool is-active" data-chart-drawing-tool="select" aria-pressed="true" aria-label="Scroll to zoom around the pointer; drag the right price axis to zoom prices and drag horizontally on the bottom time axis to widen or narrow candles" title="Scroll to zoom around the pointer; drag the chart to pan, the right axis to zoom prices, or the bottom axis to widen or narrow candles">Pointer</button>
+                            <button type="button" class="chart-drawing-tool is-active" data-chart-drawing-tool="select" aria-pressed="true" aria-label="Scroll to zoom around the pointer over the chart, bottom axis, or right axis; drag the right price axis to zoom prices and drag horizontally on the bottom time axis to widen or narrow candles" title="Scroll anywhere over the chart, bottom axis, or right axis to zoom; horizontal trackpad scroll pans">Pointer</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-tool="trendline" aria-pressed="false" aria-label="Draw trendline">Trend</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-tool="horizontal" aria-pressed="false" aria-label="Draw horizontal price line">H-Line</button>
                             <button type="button" class="chart-drawing-tool" data-chart-drawing-tool="vertical" aria-pressed="false" aria-label="Draw vertical time line">V-Line</button>
@@ -2055,6 +2080,6 @@
     <script src="/js/chartIndicators.js?v=20261115-multi-account-checkout" defer></script>
     <script src="https://unpkg.com/@solana/web3.js@1.98.4/lib/index.iife.min.js" defer></script>
     <script src="/js/tradeOverlayRules.js?v=20261201-trade-drag" defer></script>
-    <script src="/js/app.js?v=20261210-bd-sales-management" defer></script>
+    <script src="/js/app.js?v=20261212-wallet-safety" defer></script>
 </body>
 </html>
