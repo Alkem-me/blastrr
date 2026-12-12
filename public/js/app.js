@@ -10689,7 +10689,7 @@ let connectedWallet = null;
                 <div class="education-quiz-complete">
                     <h2>${attempt.status === 'COMPLETED' ? 'Attempt complete' : 'Attempt in progress'}</h2>
                     <p class="education-quiz-score">Score: <strong>${escapeHTML(score)}</strong></p>
-                    ${attempt.status === 'COMPLETED' ? `<button class="btn-wallet" type="button" onclick="startEducationQuiz()">Start another attempt</button>` : ''}
+                    ${attempt.status === 'COMPLETED' ? `<button class="btn-wallet" type="button" onclick="renderEducationQuizIntro()">Start another attempt</button>` : ''}
                 </div>
                 <div class="education-quiz-review">${answerList}</div>
             `;
@@ -10699,10 +10699,49 @@ let connectedWallet = null;
             const container = document.getElementById('education-quiz-content');
             if (!container) return;
             container.innerHTML = `
-                <h2>Ready to begin?</h2>
-                <p>There are 30 questions. Each question has a 45-second timer. The question order and True/False option order are randomized for every attempt.</p>
-                <button class="btn-wallet" type="button" onclick="startEducationQuiz()">Start quiz</button>
+                <div class="education-quiz-intro">
+                    <div>
+                        <h2>Affiliate sales training</h2>
+                        <p>Watch the presentation before taking the education exam.</p>
+                    </div>
+                    <div class="education-quiz-presentation">
+                        <iframe
+                            loading="lazy"
+                            title="Blastrr Affiliate Sales Training presentation"
+                            src="https://www.canva.com/design/DAHdgWB7yCc/qE983uMioQPbKU_iwJ28zg/view?embed"
+                            allowfullscreen="allowfullscreen"
+                            allow="fullscreen">
+                        </iframe>
+                    </div>
+                    <p class="education-quiz-attribution">
+                        <a href="https://www.canva.com/design/DAHdgWB7yCc/qE983uMioQPbKU_iwJ28zg/view?utm_content=DAHdgWB7yCc&amp;utm_campaign=designshare&amp;utm_medium=embeds&amp;utm_source=link" target="_blank" rel="noopener noreferrer">Blastrr Affiliate Sales Training</a> by Lunul Foundation.
+                    </p>
+                    <section class="education-quiz-rules" aria-labelledby="education-quiz-rules-heading">
+                        <h2 id="education-quiz-rules-heading">Exam rules</h2>
+                        <ul>
+                            <li>The exam has 30 True/False questions. Question order and answer-option order are randomized for each attempt.</li>
+                            <li>You have 45 seconds per question. If time expires, the question is recorded as unanswered and the exam advances.</li>
+                            <li>Answer one question at a time. Once submitted, an answer is locked; you cannot go back or change it.</li>
+                            <li>Do not refresh, reset, navigate away from, or close this page during the exam. Your timer keeps running if you leave.</li>
+                            <li>Your score and answer explanations are shown when you finish. Answers cannot be changed after submission.</li>
+                            <li>For anti-fraud checks, the server creates a one-way fingerprint from the IP address it observes for this attempt. Raw IP is not stored with quiz attempts; fingerprint matches are visible only to administrators.</li>
+                        </ul>
+                    </section>
+                    <div class="education-quiz-ready">
+                        <h2>Ready to start your exam?</h2>
+                        <label>
+                            <input id="education-quiz-ready-confirmation" type="checkbox">
+                            I have reviewed the presentation and understand the exam rules.
+                        </label>
+                        <button id="education-quiz-start-button" class="btn-wallet" type="button" disabled>Yes, start the exam</button>
+                    </div>
+                </div>
             `;
+            const confirmation = container.querySelector('#education-quiz-ready-confirmation');
+            const startButton = container.querySelector('#education-quiz-start-button');
+            confirmation?.addEventListener('change', () => {
+                if (startButton) startButton.disabled = !confirmation.checked;
+            });
         }
 
         function renderEducationQuizQuestion(attempt) {

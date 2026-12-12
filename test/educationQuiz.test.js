@@ -75,3 +75,15 @@ test('quiz and admin navigation disclose the timer and antifraud fingerprint', (
   assert.match(appJs, /setInterval\(updateTimer, 250\)/);
   assert.match(appJs, /function switchAdminSection\(panelId, destinationId = panelId\)[\s\S]*?'admin-education-panel'/);
 });
+
+test('new quiz attempts show the training presentation and require exam readiness confirmation', () => {
+  assert.match(appJs, /src="https:\/\/www\.canva\.com\/design\/DAHdgWB7yCc\/qE983uMioQPbKU_iwJ28zg\/view\?embed"/);
+  assert.match(appJs, /Blastrr Affiliate Sales Training<\/a> by Lunul Foundation/);
+  assert.match(appJs, /45 seconds per question/);
+  assert.match(appJs, /recorded as unanswered and the exam advances/);
+  assert.match(appJs, /you cannot go back or change it/);
+  assert.match(appJs, /id="education-quiz-ready-confirmation" type="checkbox"/);
+  assert.match(appJs, /id="education-quiz-start-button" class="btn-wallet" type="button" disabled/);
+  assert.match(appJs, /startButton\.disabled = !confirmation\.checked/);
+  assert.match(appJs, /onclick="renderEducationQuizIntro\(\)">Start another attempt/);
+});
