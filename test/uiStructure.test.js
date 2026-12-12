@@ -615,7 +615,7 @@ test('TradingView Lightweight Chart and order buttons use matching candle and br
   assert.match(appJs, /background: \{ color: LIVE_CHART_THEME\.background \}/);
   assert.match(appJs, /handleScroll: \{[\s\S]*?mouseWheel: true,[\s\S]*?pressedMouseMove: true,[\s\S]*?horzTouchDrag: true,[\s\S]*?vertTouchDrag: true/);
   assert.match(appJs, /handleScale: \{[\s\S]*?axisPressedMouseMove: \{ time: true, price: true \},[\s\S]*?mouseWheel: false,[\s\S]*?pinch: true/);
-  assert.match(appHtml, /title="Drag chart to pan; drag the right axis to zoom prices and the bottom axis to zoom time"/);
+  assert.match(appHtml, /title="Drag chart to pan; drag vertically on the right axis to zoom prices and horizontally on the bottom axis to widen or narrow candles"/);
   assert.match(appJs, /shiftVisibleRangeOnNewBar: false/);
   assert.match(appJs, /tickMarkFormatter: formatChartAxisTime/);
   assert.match(appJs, /function formatChartAxisTime\(time, tickMarkType\)/);
@@ -652,6 +652,18 @@ test('price scale stays manually positioned after fitting chart history', () => 
   assert.match(fitChartFunction, /liveMarketChart\.timeScale\(\)\.fitContent\(\)/);
   assert.match(fitChartFunction, /liveMarketChart\.priceScale\('right'\)\.applyOptions\(\{ autoScale: false \}\)/);
   assert.equal((appJs.match(/fitLiveMarketChartContent\(\);/g) || []).length, 2);
+});
+
+test('dragging the bottom time axis changes candle width', () => {
+  const timeScaleDrag = appJs.match(/function setupHorizontalTimeScaleDrag\(chart, host\) \{[\s\S]*?\n        \}/)?.[0];
+  assert.ok(timeScaleDrag);
+  assert.match(timeScaleDrag, /y < host\.clientHeight - axisHeight/);
+  assert.match(timeScaleDrag, /x > timeScale\.width\(\)/);
+  assert.match(timeScaleDrag, /startSpacing \+ \(event\.clientX - drag\.startX\) \* 0\.12/);
+  assert.match(timeScaleDrag, /timeScale\.applyOptions\(\{ barSpacing \}\)/);
+  assert.match(appJs, /setupHorizontalTimeScaleDrag\(liveMarketChart, chartHost\)/);
+  assert.match(appJs, /setupHorizontalTimeScaleDrag\(chart, host\)/);
+  assert.match(appCss, /\.live-market-chart-host\.is-time-scale-dragging \{ cursor: ew-resize; \}/);
 });
 
 test('chart toolbar opens a chart-only fullscreen view with an exit control', () => {

@@ -1007,6 +1007,7 @@
         .chart-drawing-tool.is-active { border-color: rgba(167, 139, 250, 0.56); background: rgba(139, 92, 246, 0.16); color: #ddd6fe; }
         .chart-drawing-status { flex: 1 0 180px; min-width: 120px; color: #8792a0; font-size: 9px; line-height: 1.35; text-align: right; }
         .live-market-chart-host.is-drawing { cursor: crosshair; }
+        .live-market-chart-host.is-time-scale-dragging { cursor: ew-resize; }
         .live-market-chart-host:fullscreen { width: 100vw; height: 100vh; min-height: 100vh; border-radius: 0; background: #090d13; }
         .live-market-chart-fullscreen-toggle { position: absolute; top: 8px; left: 8px; z-index: 8; min-height: 28px; padding: 4px 9px; border: 1px solid rgba(180, 190, 200, 0.22); border-radius: 6px; background: rgba(9, 13, 19, 0.9); color: #e5e7eb; cursor: pointer; font: 600 10px Inter, sans-serif; }
         .live-market-chart-fullscreen-toggle:hover, .live-market-chart-fullscreen-toggle:focus-visible { border-color: rgba(167, 139, 250, 0.65); color: #fff; outline: none; }

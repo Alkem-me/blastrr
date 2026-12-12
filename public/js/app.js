@@ -1498,6 +1498,53 @@ let connectedWallet = null;
             liveMarketResizeObserver.observe(host);
         }
 
+        function setupHorizontalTimeScaleDrag(chart, host) {
+            const timeScale = chart.timeScale();
+            let drag = null;
+            const stopDrag = event => {
+                if (!drag || drag.pointerId !== event.pointerId) return;
+                drag = null;
+                host.classList.remove('is-time-scale-dragging');
+                if (host.hasPointerCapture?.(event.pointerId)) host.releasePointerCapture(event.pointerId);
+            };
+            host.addEventListener('pointerdown', event => {
+                if (event.button !== 0 || event.target.closest?.('a, button, input, select, textarea')) return;
+                const bounds = host.getBoundingClientRect();
+                const x = event.clientX - bounds.left;
+                const y = event.clientY - bounds.top;
+                const axisHeight = timeScale.height();
+                if (axisHeight <= 0 || y < host.clientHeight - axisHeight || x < 0 || x > timeScale.width()) return;
+                const options = timeScale.options();
+                drag = {
+                    pointerId: event.pointerId,
+                    startX: event.clientX,
+                    startSpacing: Number(options.barSpacing) || 6,
+                    minSpacing: Math.max(0.5, Number(options.minBarSpacing) || 0.5)
+                };
+                event.preventDefault();
+                event.stopPropagation();
+                host.classList.add('is-time-scale-dragging');
+                host.setPointerCapture(event.pointerId);
+            }, true);
+            host.addEventListener('pointermove', event => {
+                if (!drag || drag.pointerId !== event.pointerId) return;
+                const barSpacing = Math.min(50, Math.max(
+                    drag.minSpacing,
+                    drag.startSpacing + (event.clientX - drag.startX) * 0.12
+                ));
+                timeScale.applyOptions({ barSpacing });
+                event.preventDefault();
+            }, true);
+            host.addEventListener('pointerup', stopDrag, true);
+            host.addEventListener('pointercancel', stopDrag, true);
+            host.addEventListener('lostpointercapture', event => {
+                if (drag?.pointerId === event.pointerId) {
+                    drag = null;
+                    host.classList.remove('is-time-scale-dragging');
+                }
+            });
+        }
+
         function chartOptionsForHost(host, { showTimeScale = false } = {}) {
             return {
                 width: host.clientWidth,
@@ -1644,6 +1691,7 @@ let connectedWallet = null;
             const chart = LightweightCharts.createChart(host, chartOptionsForHost(host, {
                 showTimeScale: paneIndex === paneCount - 1
             }));
+            setupHorizontalTimeScaleDrag(chart, host);
             const series = indicatorDataForPane(calculated.series)
                 .map(item => createChartIndicatorSeries(chart, item));
             const pane = { id: indicator.id, chart, series, host };
@@ -1762,6 +1810,7 @@ let connectedWallet = null;
             container.replaceChildren(chartHost);
 
             liveMarketChart = LightweightCharts.createChart(chartHost, chartOptionsForHost(chartHost, { showTimeScale: true }));
+            setupHorizontalTimeScaleDrag(liveMarketChart, chartHost);
             liveMarketCandleSeries = liveMarketChart.addCandlestickSeries({
                 upColor: LIVE_CHART_THEME.up,
                 downColor: LIVE_CHART_THEME.down,
